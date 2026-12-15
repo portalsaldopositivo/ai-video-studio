@@ -83,7 +83,39 @@
       <div class="media-toolbar"><div class="media-filters"><button type="button" class="button button-secondary media-filter active" data-type="all">Todos</button><button type="button" class="button button-secondary media-filter" data-type="image">Imagens</button><button type="button" class="button button-secondary media-filter" data-type="video">Vídeos</button><button type="button" class="button button-secondary media-filter" data-type="audio">Áudios</button></div><button id="toggle-media-trash" class="text-button" type="button">Ver ficheiros apagados</button></div>
       <div id="media-list" class="media-grid"><p class="mini-empty">A carregar a biblioteca…</p></div>
     </section>
-</section>\n    <footer>AI Video Studio <span>•</span> Projeto independente</footer>
+
+    <section class="workspace-panel full-panel production-panel">
+      <div class="panel-heading"><div><p class="eyebrow">CENTRO DE PRODUÇÃO</p><h3>Produção, IA e montagem</h3></div><button id="refresh-production" class="button button-secondary" type="button">↻ Atualizar</button></div>
+      <p class="panel-help">Cria pedidos de geração, acompanha trabalhos, guarda pontos de recuperação e organiza os materiais. A geração real depende de um fornecedor externo configurado.</p>
+      <div class="production-status-grid">
+        <div class="production-status-card"><strong>Fornecedor Replicate</strong><span id="provider-replicate">A verificar…</span></div>
+        <div class="production-status-card"><strong>Fornecedor fal.ai</strong><span id="provider-fal">A verificar…</span></div>
+        <div class="production-status-card"><strong>Modo do projeto</strong><span id="production-mode-label">—</span></div>
+      </div>
+      <div class="production-columns">
+        <form id="production-job-form" class="production-form">
+          <h4 id="production-form-title">Novo trabalho de produção</h4>
+          <label>Tipo de trabalho<select name="job_type" id="production-job-type"><option value="video">Gerar vídeo</option><option value="image">Gerar imagem</option><option value="voice">Gerar narração/voz</option><option value="music">Gerar música</option><option value="storyboard">Preparar storyboard</option><option value="assembly">Guardar plano de montagem</option></select></label>
+          <label>Fornecedor de vídeo<select name="provider" id="production-provider"><option value="">Ainda não definido</option><option value="replicate">Replicate</option><option value="fal">fal.ai</option></select></label>
+          <label>Associar a episódio<select id="production-episode" name="episode_id"><option value="">Projeto/série inteira</option></select></label>
+          <label>Descrição / prompt<textarea name="prompt" id="production-prompt" rows="5" maxlength="12000" placeholder="Descreve o que deve ser criado: ação, estilo, duração, enquadramento, voz, música…"></textarea></label>
+          <button class="button button-primary" type="submit">＋ Guardar e iniciar trabalho</button>
+        </form>
+        <div class="production-tools">
+          <h4>Importar texto ou argumento</h4>
+          <p class="field-hint">Podes importar TXT ou Markdown. Para PDF, DOCX e EPUB, usa a extração de texto e cola o conteúdo no campo abaixo; os originais podem ser guardados na Biblioteca de Mídia.</p>
+          <label>Ficheiro de texto<input id="production-import-file" type="file" accept=".txt,.md,.markdown,text/plain,text/markdown"></label>
+          <label>Ou cola o texto<textarea id="production-import-text" rows="5" placeholder="Cola aqui a história, capítulo, argumento ou guião…"></textarea></label>
+          <button id="save-production-import" class="button button-secondary" type="button">Guardar documento no projeto</button>
+          <div id="production-import-list" class="compact-list"></div>
+          <div class="checkpoint-actions"><h4>Continuidade e recuperação</h4><input id="checkpoint-name" maxlength="120" placeholder="Nome do ponto de recuperação"><button id="save-production-checkpoint" class="button button-secondary" type="button">Guardar checkpoint</button></div>
+          <div id="production-checkpoint-list" class="compact-list"></div>
+        </div>
+      </div>
+      <div class="production-jobs-heading"><h4>Fila de produção</h4><span id="production-job-count">0 trabalhos</span></div>
+      <div id="production-job-list" class="production-job-list"><p class="mini-empty">A carregar trabalhos…</p></div>
+    </section>
+  </section>\n    <footer>AI Video Studio <span>•</span> Projeto independente</footer>
   </main>
   <section id="episode-workspace" class="series-workspace" hidden><div class="workspace-heading"><button id="back-to-series" class="text-button" type="button">← Voltar à série</button><p class="eyebrow">PLANEAMENTO DO EPISÓDIO</p><h2 id="episode-workspace-title"></h2><p id="episode-workspace-description"></p></div><section class="workspace-panel full-panel"><div class="panel-heading"><div><p class="eyebrow">ELENCO DO EPISÓDIO</p><h3>Personagens deste episódio</h3></div><button id="new-episode-character" class="button button-secondary" type="button">＋ Criar personagem</button></div><div class="episode-character-controls"><label for="episode-character-select">Adicionar personagem existente</label><div class="inline-controls"><select id="episode-character-select"><option value="">Escolhe uma personagem da série</option></select><button id="add-episode-character" class="button button-primary" type="button">Adicionar</button></div></div><div id="episode-character-list" class="record-list"></div></section><section class="workspace-panel full-panel"><div class="panel-heading"><div><p class="eyebrow">AMBIENTES DO EPISÓDIO</p><h3>Cenários deste episódio</h3></div><button id="save-episode-locations" class="button button-secondary" type="button">Guardar cenários</button></div><label class="multi-label" for="episode-location-select">Seleciona os cenários usados neste episódio</label><select id="episode-location-select" multiple size="4"></select><p class="field-hint">Os cenários continuam guardados na biblioteca da série e podem ser reutilizados.</p><div id="episode-location-list" class="record-list"></div></section><section class="workspace-panel full-panel"><div class="panel-heading"><div><p class="eyebrow">CONSTRUÇÃO DO VÍDEO</p><h3>Cenas</h3></div><button id="new-scene" class="button button-primary" type="button">＋ Cena</button></div><div id="scene-list" class="record-list"></div></section></section>
   <dialog id="project-dialog" class="modal"><form id="project-form"><div class="modal-heading"><div><p class="eyebrow">NOVO TRABALHO</p><h2>Criar projeto</h2></div><button class="icon-button" id="close-project-dialog" type="button" aria-label="Fechar">×</button></div><label>Nome do projeto<input name="title" maxlength="160" required placeholder="Ex.: A Quinta Musical"></label><label>Descrição<textarea name="description" rows="3" maxlength="2000" placeholder="Conta brevemente o que pretendes criar."></textarea></label><label>Modo de produção<select name="mode" id="new-project-mode"><option value="ai">Totalmente IA</option><option value="hybrid">Híbrido</option></select></label><button class="button button-primary submit-button" type="submit">Criar projeto</button></form></dialog>
