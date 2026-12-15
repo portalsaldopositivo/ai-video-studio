@@ -1,0 +1,171 @@
+const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
+const fail=(message,status=400)=>Object.assign(new Error(message),{status});
+const id=()=>crypto.randomUUID();
+const stamp=()=>new Date().toISOString();
+const parse=(v,fallback={})=>{try{return typeof v==="string"?JSON.parse(v):v??fallback}catch{return fallback}};
+async function ensure(db){
+  await db.prepare(`CREATE TABLE IF NOT EXISTS production_jobs (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, series_id TEXT, episode_id TEXT, scene_id TEXT,
+    mode TEXT NOT NULL, job_type TEXT NOT NULL, provider TEXT, model TEXT, status TEXT NOT NULL,
+    prompt TEXT, input_json TEXT NOT NULL DEFAULT '{}', output_json TEXT NOT NULL DEFAULT '{}',
+    provider_job_id TEXT, status_url TEXT, result_url TEXT, error_message TEXT,
+    progress INTEGER NOT NULL DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP, completed_at TEXT
+  )`).run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS production_job_steps (
+    id TEXT PRIMARY KEY, job_id TEXT NOT NULL, step_key TEXT NOT NULL, title TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending', input_json TEXT NOT NULL DEFAULT '{}',
+    output_json TEXT NOT NULL DEFAULT '{}', error_message TEXT, updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(job_id,step_key)
+  )`).run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS project_imports (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, series_id TEXT, file_name TEXT NOT NULL,
+    file_type TEXT NOT NULL, content_text TEXT NOT NULL, metadata_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  )`).run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS production_checkpoints_v2 (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, series_id TEXT, episode_id TEXT, scene_id TEXT,
+    job_id TEXT, checkpoint_name TEXT NOT NULL, state_json TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  )`).run();
+}
+function providers(env){
+  return {
+    replicate:{configured:!!(env.REPLICATE_API_TOKEN&&env.REPLICATE_VIDEO_MODEL),model:env.REPLICATE_VIDEO_MODEL||null,capability:"video"},
+    fal:{configured:!!(env.FAL_KEY&&env.FAL_VIDEO_MODEL),model:env.FAL_VIDEO_MODEL||null,capability:"video"}
+  };
+}
+async function startProvider(env,provider,input){
+  if(provider==="replicate"){
+    if(!env.REPLICATE_API_TOKEN||!env.REPLICATE_VIDEO_MODEL)throw fail("O Replicate ainda não está configurado. Define REPLICATE_API_TOKEN e REPLICATE_VIDEO_MODEL nos Secrets/Variables da Cloudflare.",409);
+    const model=String(env.REPLICATE_VIDEO_MODEL);
+    const response=await fetch("https://api.replicate.com/v1/models/"+model+"/predictions",{method:"POST",headers:{"Authorization":"Bearer "+env.REPLICATE_API_TOKEN,"Content-Type":"application/json","Prefer":"wait=1"},body:JSON.stringify({input})});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)throw fail(data.detail||data.title||"O Replicate recusou o pedido de geração.",502);
+    return {model,provider_job_id:data.id||null,status_url:data.urls?.get||null,result_url:Array.isArray(data.output)?data.output[0]:(typeof data.output==="string"?data.output:null),provider_status:data.status||"starting",raw:data};
+  }
+  if(provider==="fal"){
+    if(!env.FAL_KEY||!env.FAL_VIDEO_MODEL)throw fail("O fal.ai ainda não está configurado. Define FAL_KEY e FAL_VIDEO_MODEL nos Secrets/Variables da Cloudflare.",409);
+    const model=String(env.FAL_VIDEO_MODEL);
+    const response=await fetch("https://queue.fal.run/"+model,{method:"POST",headers:{"Authorization":"Key "+env.FAL_KEY,"Content-Type":"application/json"},body:JSON.stringify(input)});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)throw fail(data.detail||data.message||"O fal.ai recusou o pedido de geração.",502);
+    return {model,provider_job_id:data.request_id||null,status_url:data.status_url||null,result_url:data.response_url||null,provider_status:"queued",raw:data};
+  }
+  throw fail("Escolhe um fornecedor de vídeo suportado e configurado: Replicate ou fal.ai.");
+}
+async function refreshProvider(env,job){
+  if(!job.provider_job_id)return job;
+  let response,data;
+  if(job.provider==="replicate"){
+    if(!env.REPLICATE_API_TOKEN)return job;
+    response=await fetch("https://api.replicate.com/v1/predictions/"+job.provider_job_id,{headers:{"Authorization":"Bearer "+env.REPLICATE_API_TOKEN}});
+    data=await response.json().catch(()=>({}));
+    if(!response.ok)throw fail("Não foi possível consultar o estado no Replicate.",502);
+    const result=Array.isArray(data.output)?data.output[0]:(typeof data.output==="string"?data.output:null);
+    const status=data.status==="succeeded"?"completed":data.status==="failed"||data.status==="canceled"?"failed":data.status==="starting"||data.status==="processing"?"processing":job.status;
+    await env.DB.prepare("UPDATE production_jobs SET status=?,progress=?,result_url=COALESCE(?,result_url),output_json=?,error_message=?,updated_at=?,completed_at=? WHERE id=?")
+      .bind(status,status==="completed"?100:status==="processing"?50:job.progress,result,JSON.stringify(data),data.error||null,stamp(),status==="completed"?stamp():null,job.id).run();
+  }else if(job.provider==="fal"&&job.status_url){
+    if(!env.FAL_KEY)return job;
+    response=await fetch(job.status_url,{headers:{"Authorization":"Key "+env.FAL_KEY}});
+    data=await response.json().catch(()=>({}));
+    if(!response.ok)throw fail("Não foi possível consultar o estado no fal.ai.",502);
+    const rawStatus=String(data.status||"").toUpperCase();
+    const status=rawStatus==="COMPLETED"?"completed":rawStatus==="FAILED"?"failed":rawStatus==="IN_PROGRESS"?"processing":job.status;
+    let result=job.result_url;
+    if(status==="completed"&&job.status_url){
+      const resultUrl=job.status_url.replace(/\/status(?:\?.*)?$/,"");
+      const rr=await fetch(resultUrl,{headers:{"Authorization":"Key "+env.FAL_KEY}});
+      const rd=await rr.json().catch(()=>({}));
+      result=rd.video?.url||rd.url||rd.output?.url||result;
+      data.result=rd;
+    }
+    await env.DB.prepare("UPDATE production_jobs SET status=?,progress=?,result_url=COALESCE(?,result_url),output_json=?,error_message=?,updated_at=?,completed_at=? WHERE id=?")
+      .bind(status,status==="completed"?100:status==="processing"?50:job.progress,result,JSON.stringify(data),data.error||null,stamp(),status==="completed"?stamp():null,job.id).run();
+  }
+  return await env.DB.prepare("SELECT * FROM production_jobs WHERE id=?").bind(job.id).first();
+}
+export async function handleProduction(request,env,url){
+  if(!env.DB)return json({error:"database_not_configured",message:"A base de dados não está configurada neste ambiente."},503);
+  await ensure(env.DB);
+  const path=url.pathname;
+  if(path==="/api/production/providers"&&request.method==="GET")return json({providers:providers(env),generation_ready:Object.values(providers(env)).some(x=>x.configured),note:"As chaves ficam nos Secrets da Cloudflare; nunca são guardadas na base de dados."});
+  if(path==="/api/production/jobs"&&request.method==="GET"){
+    const project=url.searchParams.get("project_id");if(!project)throw fail("Indica project_id para consultar a fila.");
+    const rows=await env.DB.prepare("SELECT * FROM production_jobs WHERE project_id=? ORDER BY created_at DESC").bind(project).all();
+    return json({jobs:rows.results||[]});
+  }
+  if(path==="/api/production/jobs"&&request.method==="POST"){
+    const body=await request.json().catch(()=>({}));
+    if(!body.project_id)throw fail("Indica o projeto.");
+    const project=await env.DB.prepare("SELECT id,mode FROM projects WHERE id=?").bind(body.project_id).first();
+    if(!project)throw fail("Projeto não encontrado.",404);
+    const mode=body.mode||project.mode;
+    if(mode!==project.mode)throw fail("A modalidade do trabalho não corresponde ao projeto.");
+    const type=String(body.job_type||"video");
+    if(!["video","image","voice","music","storyboard","assembly"].includes(type))throw fail("Tipo de produção inválido.");
+    const jobId=id(),provider=body.provider||"";
+    const input=body.input&&typeof body.input==="object"?body.input:{prompt:String(body.prompt||"")};
+    if(!input.prompt&&!["assembly"].includes(type))throw fail("É necessário indicar uma descrição/prompt para a produção.");
+    let status="draft",providerInfo={};
+    if(type==="video"&&(provider==="replicate"||provider==="fal")){
+      try{providerInfo=await startProvider(env,provider,input);status=providerInfo.provider_status==="succeeded"?"completed":providerInfo.provider_status==="failed"?"failed":"processing";}
+      catch(error){if(error.status===409)status="waiting_provider";else throw error;}
+    }else if(type!=="assembly"){status="waiting_provider";}
+    await env.DB.prepare(`INSERT INTO production_jobs (id,project_id,series_id,episode_id,scene_id,mode,job_type,provider,model,status,prompt,input_json,output_json,provider_job_id,status_url,result_url,error_message,progress,created_at,updated_at,completed_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(jobId,body.project_id,body.series_id||null,body.episode_id||null,body.scene_id||null,mode,type,provider||null,providerInfo.model||null,status,String(input.prompt||""),JSON.stringify(input),JSON.stringify(providerInfo.raw||{}),providerInfo.provider_job_id||null,providerInfo.status_url||null,providerInfo.result_url||null,null,status==="completed"?100:0,stamp(),stamp(),status==="completed"?stamp():null).run();
+    const steps=["Preparar entrada","Gerar conteúdo","Rever resultado","Guardar ficheiro","Concluir produção"];
+    for(let i=0;i<steps.length;i++)await env.DB.prepare("INSERT INTO production_job_steps (id,job_id,step_key,title,status) VALUES (?,?,?,?,?)").bind(id(),jobId,"step_"+(i+1),steps[i],i===0?"ready":"pending").run();
+    const job=await env.DB.prepare("SELECT * FROM production_jobs WHERE id=?").bind(jobId).first();
+    return json({job,provider_started:!!providerInfo.provider_job_id,message:status==="waiting_provider"?"Trabalho guardado. Configura um fornecedor compatível para iniciar a geração.":"Pedido enviado ao fornecedor; consulta o estado na fila de produção."},201);
+  }
+  const jobMatch=path.match(/^\/api\/production\/jobs\/([^/]+)(?:\/(refresh|resume|cancel))?$/);
+  if(jobMatch){
+    const job=await env.DB.prepare("SELECT * FROM production_jobs WHERE id=?").bind(jobMatch[1]).first();
+    if(!job)throw fail("Trabalho de produção não encontrado.",404);
+    const action=jobMatch[2];
+    if(request.method==="GET"&&!action){const steps=await env.DB.prepare("SELECT * FROM production_job_steps WHERE job_id=? ORDER BY rowid").bind(job.id).all();return json({job,steps:steps.results||[]});}
+    if(request.method==="POST"&&action==="refresh"){const updated=await refreshProvider(env,job);return json({job:updated});}
+    if(request.method==="POST"&&action==="resume"){
+      if(job.status==="completed")throw fail("Este trabalho já foi concluído.");
+      if(job.status==="processing"||job.status==="queued")return json({job,message:"O trabalho já está em execução."});
+      if(job.status==="waiting_provider")throw fail("Configura primeiro o fornecedor de IA e o modelo correspondente.",409);
+      if(job.provider_job_id){const updated=await refreshProvider(env,job);return json({job:updated,message:"Estado do trabalho recuperado."});}
+      throw fail("Este trabalho ainda não tem um pedido externo para retomar. Cria um novo pedido depois de configurar o fornecedor.",409);
+    }
+    if(request.method==="POST"&&action==="cancel"){
+      await env.DB.prepare("UPDATE production_jobs SET status='cancelled',updated_at=? WHERE id=? AND status NOT IN ('completed','failed')").bind(stamp(),job.id).run();
+      return json({job:await env.DB.prepare("SELECT * FROM production_jobs WHERE id=?").bind(job.id).first()});
+    }
+  }
+  if(path==="/api/production/imports"&&request.method==="GET"){
+    const project=url.searchParams.get("project_id");if(!project)throw fail("Indica project_id.");
+    const rows=await env.DB.prepare("SELECT id,project_id,series_id,file_name,file_type,metadata_json,created_at,length(content_text) AS characters FROM project_imports WHERE project_id=? ORDER BY created_at DESC").bind(project).all();
+    return json({imports:rows.results||[]});
+  }
+  if(path==="/api/production/imports"&&request.method==="POST"){
+    const body=await request.json().catch(()=>({}));
+    if(!body.project_id||!body.file_name||!body.content_text)throw fail("Indica o projeto, nome do documento e conteúdo extraído.");
+    if(String(body.content_text).length>500000)throw fail("O documento excede o limite de 500 mil caracteres.",413);
+    const project=await env.DB.prepare("SELECT id FROM projects WHERE id=?").bind(body.project_id).first();if(!project)throw fail("Projeto não encontrado.",404);
+    const importId=id();
+    await env.DB.prepare("INSERT INTO project_imports (id,project_id,series_id,file_name,file_type,content_text,metadata_json) VALUES (?,?,?,?,?,?,?)").bind(importId,body.project_id,body.series_id||null,String(body.file_name).slice(0,240),String(body.file_type||"text/plain"),String(body.content_text),JSON.stringify(body.metadata||{})).run();
+    return json({import:{id:importId,project_id:body.project_id,file_name:body.file_name,file_type:body.file_type||"text/plain",characters:String(body.content_text).length}},201);
+  }
+  const importMatch=path.match(/^\/api\/production\/imports\/([^/]+)$/);
+  if(importMatch&&request.method==="GET"){
+    const item=await env.DB.prepare("SELECT * FROM project_imports WHERE id=?").bind(importMatch[1]).first();if(!item)throw fail("Documento não encontrado.",404);
+    return json({import:item});
+  }
+  if(importMatch&&request.method==="DELETE"){await env.DB.prepare("DELETE FROM project_imports WHERE id=?").bind(importMatch[1]).run();return json({deleted:true});}
+  if(path==="/api/production/checkpoints"&&request.method==="GET"){
+    const project=url.searchParams.get("project_id");if(!project)throw fail("Indica project_id.");
+    const rows=await env.DB.prepare("SELECT * FROM production_checkpoints_v2 WHERE project_id=? ORDER BY created_at DESC").bind(project).all();return json({checkpoints:(rows.results||[]).map(x=>({...x,state_json:parse(x.state_json)}))});
+  }
+  if(path==="/api/production/checkpoints"&&request.method==="POST"){
+    const body=await request.json().catch(()=>({}));if(!body.project_id||!body.checkpoint_name)throw fail("Indica o projeto e o nome do checkpoint.");
+    const checkpointId=id();await env.DB.prepare("INSERT INTO production_checkpoints_v2 (id,project_id,series_id,episode_id,scene_id,job_id,checkpoint_name,state_json) VALUES (?,?,?,?,?,?,?,?)").bind(checkpointId,body.project_id,body.series_id||null,body.episode_id||null,body.scene_id||null,body.job_id||null,String(body.checkpoint_name).slice(0,160),JSON.stringify(body.state||{})).run();
+    return json({checkpoint:{id:checkpointId,checkpoint_name:body.checkpoint_name,state:body.state||{}}},201);
+  }
+  return json({error:"not_found",message:"Endpoint de produção não encontrado."},404);
+}
