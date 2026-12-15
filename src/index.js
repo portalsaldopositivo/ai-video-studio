@@ -423,6 +423,24 @@ const handleMedia = async (request,env,url) => {
   const parts=url.pathname.split("/").filter(Boolean);
   if(url.pathname==="/api/media/upload" && request.method==="POST"){
     const {form,file,type,kind}=await readMediaForm(request);
+    const head=new Uint8Array(await file.slice(0,16).arrayBuffer());
+    const sig=(...bytes)=>bytes.every((v,i)=>head[i]===v);
+    const validSignature=kind==="image" && (
+      (type==="image/jpeg"&&sig(0xff,0xd8,0xff)) ||
+      (type==="image/png"&&sig(0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a)) ||
+      (type==="image/webp"&&String.fromCharCode(...head.slice(0,4))==="RIFF"&&String.fromCharCode(...head.slice(8,12))==="WEBP") ||
+      (type==="image/gif"&&["GIF87a","GIF89a"].includes(String.fromCharCode(...head.slice(0,6))))
+    ) || kind==="video" && (
+      (type==="video/webm"&&sig(0x1a,0x45,0xdf,0xa3)) ||
+      (["video/mp4","video/quicktime"].includes(type)&&String.fromCharCode(...head.slice(4,8))==="ftyp")
+    ) || kind==="audio" && (
+      (type==="audio/wav"||type==="audio/x-wav") ? String.fromCharCode(...head.slice(0,4))==="RIFF"&&String.fromCharCode(...head.slice(8,12))==="WAVE" :
+      type==="audio/ogg" ? String.fromCharCode(...head.slice(0,4))==="OggS" :
+      type==="audio/webm" ? sig(0x1a,0x45,0xdf,0xa3) :
+      type==="audio/mp4" ? String.fromCharCode(...head.slice(4,8))==="ftyp" :
+      type==="audio/mpeg" ? (String.fromCharCode(...head.slice(0,3))==="ID3" || head[0]===0xff&&(head[1]&0xe0)===0xe0) : false
+    );
+    if(!validSignature)throw Object.assign(new Error("O conteúdo do ficheiro não corresponde ao formato declarado."),{status:415});
     const projectId=cleanText(form.get("project_id"),"project_id",80,true);
     const ownerType=cleanText(form.get("owner_type"),"owner_type",30,true);
     const ownerId=cleanText(form.get("owner_id"),"owner_id",80,true);
