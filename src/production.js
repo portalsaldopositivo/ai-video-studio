@@ -4,6 +4,7 @@ const id=()=>crypto.randomUUID();
 const stamp=()=>new Date().toISOString();
 const parse=(v,fallback={})=>{try{return typeof v==="string"?JSON.parse(v):v??fallback}catch{return fallback}};
 async function ensure(db){
+  for(const table of ["characters","locations","episodes","scenes"]){const cols=await db.prepare("PRAGMA table_info("+table+")").all();if((cols.results||[]).length&&!(cols.results||[]).some(x=>x.name==="deleted_at"))await db.prepare("ALTER TABLE "+table+" ADD COLUMN deleted_at TEXT").run();}
   await db.prepare(`CREATE TABLE IF NOT EXISTS production_jobs (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, series_id TEXT, episode_id TEXT, scene_id TEXT,
     mode TEXT NOT NULL, job_type TEXT NOT NULL, provider TEXT, model TEXT, status TEXT NOT NULL,
@@ -101,7 +102,7 @@ async function saveGeneratedAsset(env,job,resultUrl){
   return assetId;
 }
 async function refreshProvider(env,job){
-  if(!job.provider_job_id)return job;
+  if(!job.provider_job_id){if(job.status==="completed"&&job.result_url&&!job.asset_id&&env.MEDIA_BUCKET){try{await saveGeneratedAsset(env,job,job.result_url);}catch(error){await env.DB.prepare("UPDATE production_jobs SET error_message=?,updated_at=? WHERE id=?").bind("Resultado externo concluído; cópia para a Biblioteca de Mídia pendente: "+error.message,stamp(),job.id).run();}return await env.DB.prepare("SELECT * FROM production_jobs WHERE id=?").bind(job.id).first();}return job;}
   let response,data;
   if(job.provider==="replicate"){
     if(!env.REPLICATE_API_TOKEN)return job;
@@ -228,7 +229,9 @@ export async function handleProduction(request,env,url){
         }
         await env.DB.prepare(`INSERT INTO production_jobs (id,project_id,series_id,episode_id,scene_id,mode,job_type,provider,model,status,prompt,input_json,output_json,provider_job_id,status_url,result_url,error_message,progress,created_at,updated_at,completed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
           .bind(jobId,project.id,episode.series_id,episode.id,scene.id,project.mode,type,provider||null,info.model||null,status,prompt,JSON.stringify(input),JSON.stringify(info.raw||{}),info.provider_job_id||null,info.status_url||null,info.result_url||null,null,status==="completed"?100:0,stamp(),stamp(),status==="completed"?stamp():null).run();
-        created.push({id:jobId,scene_number:scene.scene_number,job_type:type,status});
+        let savedJob=await env.DB.prepare("SELECT * FROM production_jobs WHERE id=?").bind(jobId).first();
+        if(savedJob.status==="completed"&&savedJob.result_url&&env.MEDIA_BUCKET){try{await saveGeneratedAsset(env,savedJob,savedJob.result_url);savedJob=await env.DB.prepare("SELECT * FROM production_jobs WHERE id=?").bind(jobId).first();}catch(error){await env.DB.prepare("UPDATE production_jobs SET error_message=? WHERE id=?").bind("Geração concluída; cópia automática pendente: "+error.message,jobId).run();}}
+        created.push({id:jobId,scene_number:scene.scene_number,job_type:type,status:savedJob.status,asset_id:savedJob.asset_id||null});
       }
     }
     return json({created,count:created.length,scenes:scenes.results.length,message:"Pipeline do episódio criado. Os pedidos sem fornecedor configurado ficaram guardados e podem ser retomados."},201);
@@ -309,7 +312,9 @@ export async function handleProduction(request,env,url){
         const nextStatus=started.provider_status==="succeeded"?"completed":started.provider_status==="failed"?"failed":"processing";
         await env.DB.prepare("UPDATE production_jobs SET model=?,status=?,provider_job_id=?,status_url=?,result_url=?,output_json=?,progress=?,updated_at=?,completed_at=? WHERE id=?")
           .bind(started.model||null,nextStatus,started.provider_job_id||null,started.status_url||null,started.result_url||null,JSON.stringify(started.raw||{}),nextStatus==="completed"?100:0,stamp(),nextStatus==="completed"?stamp():null,job.id).run();
-        return json({job:await env.DB.prepare("SELECT * FROM production_jobs WHERE id=?").bind(job.id).first(),message:"Pedido enviado ao fornecedor."});
+        let resumed=await env.DB.prepare("SELECT * FROM production_jobs WHERE id=?").bind(job.id).first();
+        if(resumed.status==="completed"&&resumed.result_url&&env.MEDIA_BUCKET){try{await saveGeneratedAsset(env,resumed,resumed.result_url);resumed=await env.DB.prepare("SELECT * FROM production_jobs WHERE id=?").bind(job.id).first();}catch(error){await env.DB.prepare("UPDATE production_jobs SET error_message=? WHERE id=?").bind("Geração concluída; cópia automática pendente: "+error.message,job.id).run();}}
+        return json({job:resumed,message:"Pedido enviado ao fornecedor."});
       }
       if(job.provider_job_id){const updated=await refreshProvider(env,job);return json({job:updated,message:"Estado do trabalho recuperado."});}
       throw fail("Este trabalho ainda não tem um pedido externo para retomar. Configura um fornecedor compatível ou cria um novo pedido.",409);
