@@ -112,6 +112,17 @@
           <div id="production-checkpoint-list" class="compact-list"></div>
         </div>
       </div>
+      <div id="hybrid-timeline-panel" class="hybrid-timeline-panel" hidden>
+        <div class="production-jobs-heading"><h4>Linha temporal do estúdio híbrido</h4><span>Montagem por faixas</span></div>
+        <p class="field-hint">Adiciona ficheiros da Biblioteca de Mídia, organiza-os por faixa e define início e duração. A montagem fica guardada para continuar depois.</p>
+        <div class="timeline-editor">
+          <label>Nome da montagem<input id="timeline-title" maxlength="160" placeholder="Ex.: Episódio 1 — montagem final"></label>
+          <div class="timeline-add-row"><label>Ficheiro<select id="timeline-asset"><option value="">Escolhe um ficheiro</option></select></label><label>Faixa<select id="timeline-track"><option value="video">Vídeo</option><option value="audio">Áudio / música</option><option value="voice">Narração</option><option value="overlay">Imagem / sobreposição</option></select></label><label>Início (s)<input id="timeline-start" type="number" min="0" step="0.1" value="0"></label><label>Duração (s)<input id="timeline-duration" type="number" min="0.1" step="0.1" value="5"></label><button id="timeline-add-clip" class="button button-secondary" type="button">Adicionar faixa</button></div>
+          <div id="timeline-clips" class="timeline-clips"><p class="mini-empty">Ainda não há elementos na montagem.</p></div>
+          <div class="timeline-actions"><button id="timeline-save" class="button button-primary" type="button">Guardar montagem</button><button id="timeline-new" class="button button-secondary" type="button">Nova montagem</button></div>
+          <div id="timeline-saved-list" class="compact-list"></div>
+        </div>
+      </div>
       <div class="production-jobs-heading"><h4>Fila de produção</h4><span id="production-job-count">0 trabalhos</span></div>
       <div id="production-job-list" class="production-job-list"><p class="mini-empty">A carregar trabalhos…</p></div>
     </section>
