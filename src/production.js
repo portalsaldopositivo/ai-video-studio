@@ -186,7 +186,7 @@ export async function handleProduction(request,env,url){
     }
     return json({timeline:{id:timelineId,title:body.title,clips:body.clips,settings:body.settings||{}}},existing?200:201);
   }
-  const timelineMatch=path.match(/^\\/api\\/production\\/timelines\\/([^/]+)$/);
+  const timelineMatch=path.match(/^\/api\/production\/timelines\/([^/]+)$/);
   if(timelineMatch&&request.method==="DELETE"){await env.DB.prepare("DELETE FROM hybrid_timelines WHERE id=?").bind(timelineMatch[1]).run();return json({deleted:true});}
   if(path==="/api/production/checkpoints"&&request.method==="GET"){
     const project=url.searchParams.get("project_id");if(!project)throw fail("Indica project_id.");
