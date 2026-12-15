@@ -29,3 +29,6 @@ footer{padding:22px 0 32px;border-top:1px solid #ffffff12;color:var(--muted);fon
 #home-projects[hidden],#workspace-placeholder[hidden]{display:none!important}
 .mode-grid{margin-bottom:56px}
 #notice{margin-top:18px}
+
+/* Gestão de personagens */
+.record-card-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.record-card small{display:block;color:var(--muted,#9aa3b8);margin-top:8px}.record-card .text-button{font-size:13px;padding:4px 0}
