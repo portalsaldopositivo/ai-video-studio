@@ -23,6 +23,9 @@ async function ensure(db){
     file_type TEXT NOT NULL, content_text TEXT NOT NULL, metadata_json TEXT NOT NULL DEFAULT '{}',
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
   )`).run();
+  const jobCols=await db.prepare("PRAGMA table_info(production_jobs)").all();
+  if(!(jobCols.results||[]).some(x=>x.name==="asset_id"))await db.prepare("ALTER TABLE production_jobs ADD COLUMN asset_id TEXT").run();
+  if(!(jobCols.results||[]).some(x=>x.name==="result_content_type"))await db.prepare("ALTER TABLE production_jobs ADD COLUMN result_content_type TEXT").run();
   await db.prepare("CREATE TABLE IF NOT EXISTS hybrid_timelines (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, series_id TEXT, episode_id TEXT, title TEXT NOT NULL, clips_json TEXT NOT NULL DEFAULT '[]', settings_json TEXT NOT NULL DEFAULT '{}', updated_at TEXT DEFAULT CURRENT_TIMESTAMP, created_at TEXT DEFAULT CURRENT_TIMESTAMP)").run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS production_checkpoints_v2 (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, series_id TEXT, episode_id TEXT, scene_id TEXT,
