@@ -251,6 +251,7 @@ export async function handleProduction(request,env,url){
   if(!env.DB)return json({error:"database_not_configured",message:"A base de dados não está configurada neste ambiente."},503);
   await ensure(env.DB);
   const path=url.pathname;
+  if(path==="/api/production/adapt"&&request.method==="POST")return await adaptStoryWithAI(request,env);
   if(path==="/api/production/providers"&&request.method==="GET")return json({providers:providers(env),generation_ready:Object.values(providers(env)).some(x=>x.configured),note:"As chaves ficam nos Secrets da Cloudflare; nunca são guardadas na base de dados."});
   if(path==="/api/production/batch"&&request.method==="POST"){
     const body=await request.json().catch(()=>({}));
