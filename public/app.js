@@ -319,6 +319,14 @@
   $("#save-production-import").addEventListener("click",saveProductionImport);
   $("#save-production-checkpoint").addEventListener("click",saveProductionCheckpoint);
   $("#production-job-type").addEventListener("change",()=>{$("#production-provider").disabled=["assembly","storyboard"].includes($("#production-job-type").value);});
+  function syncCloudflareBatchTypes(){
+    const cloudflare=$("#batch-provider").value==="cloudflare";
+    ["voice","music"].forEach(type=>{
+      const option=$("#production-batch-form input[name='types'][value='"+type+"']");
+      if(option){if(cloudflare)option.checked=false;option.disabled=cloudflare;const label=option.closest("label");if(label)label.title=cloudflare?"Este tipo será ativado numa integração Cloudflare de áudio. Por agora, escolhe Replicate/fal.ai.":"";}
+    });
+  }
+  $("#batch-provider").addEventListener("change",syncCloudflareBatchTypes);
 
   $("#upload-media").addEventListener("click",uploadMedia);
   $("#refresh-media").addEventListener("click",()=>refreshMediaView().then(()=>notify("Biblioteca atualizada.","success")).catch(e=>notify(e.message,"error")));
