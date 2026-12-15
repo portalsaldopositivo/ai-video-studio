@@ -107,7 +107,7 @@
   <p class="panel-help">Cria pedidos para cada cena do episódio, aproveitando as personagens, os cenários, os diálogos e o estilo visual já definidos. Podes acompanhar tudo na fila de produção.</p>
   <form id="production-batch-form" class="production-form">
     <label>Episódio<select id="batch-episode" name="episode_id" required><option value="">Escolhe um episódio</option></select></label>
-    <label>Fornecedor de vídeo/imagem/áudio<select id="batch-provider" name="provider"><option value="replicate">Replicate</option><option value="fal">fal.ai</option></select></label>
+    <label>Fornecedor de vídeo/imagem/áudio<select id="batch-provider" name="provider"><option value="cloudflare">Cloudflare AI — vídeo/imagem</option><option value="replicate">Replicate</option><option value="fal">fal.ai</option></select></label>
     <fieldset class="batch-types"><legend>O que pretendes gerar em cada cena?</legend>
       <label><input type="checkbox" name="types" value="video" checked> Vídeo animado</label>
       <label><input type="checkbox" name="types" value="image"> Imagem de referência</label>
@@ -122,7 +122,7 @@
         <form id="production-job-form" class="production-form">
           <h4 id="production-form-title">Novo trabalho de produção</h4>
           <label>Tipo de trabalho<select name="job_type" id="production-job-type"><option value="video">Gerar vídeo</option><option value="image">Gerar imagem</option><option value="voice">Gerar narração/voz</option><option value="music">Gerar música</option><option value="storyboard">Preparar storyboard</option><option value="assembly">Guardar plano de montagem</option></select></label>
-          <label>Fornecedor de IA<select name="provider" id="production-provider"><option value="">Ainda não definido</option><option value="replicate">Replicate</option><option value="fal">fal.ai</option></select></label>
+          <label>Fornecedor de IA<select name="provider" id="production-provider"><option value="cloudflare">Cloudflare AI — vídeo/imagem</option><option value="replicate">Replicate</option><option value="fal">fal.ai</option></select></label>
           <label>Associar a episódio<select id="production-episode" name="episode_id"><option value="">Projeto/série inteira</option></select></label>
           <label>Descrição / prompt<textarea name="prompt" id="production-prompt" rows="5" maxlength="12000" placeholder="Descreve o que deve ser criado: ação, estilo, duração, enquadramento, voz, música…"></textarea></label>
           <button class="button button-primary" type="submit">＋ Guardar e iniciar trabalho</button>
