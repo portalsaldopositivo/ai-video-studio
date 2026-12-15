@@ -92,7 +92,17 @@
         <div class="production-status-card"><strong>Fornecedor fal.ai</strong><span id="provider-fal">A verificar…</span></div>
         <div class="production-status-card"><strong>Modo do projeto</strong><span id="production-mode-label">—</span></div>
       </div>
-      <div class="production-columns">
+      <section class="ai-adapt-panel">
+  <div class="production-jobs-heading"><h4>✨ Criar série com IA a partir de livro ou roteiro</h4><span>Modo Totalmente IA</span></div>
+  <p class="panel-help">Transforma uma história ou argumento em personagens, cenários, episódios e cenas com instruções de movimento. A estrutura fica guardada para rever antes de gerar os vídeos.</p>
+  <form id="ai-adapt-form" class="production-form">
+    <label>Título da série<input name="title" maxlength="160" required placeholder="Ex.: A aventura de Lili"></label>
+    <div class="timeline-add-row"><label>Género<input name="genre" maxlength="120" placeholder="Infantil, romance, ficção, finanças…"></label><label>Animação<select name="animation_style"><option value="3d">3D</option><option value="2d">2D</option></select></label><label>Número de episódios<select name="episode_count"><option value="1">1 episódio</option><option value="2" selected>2 episódios</option><option value="3">3 episódios</option></select></label></div>
+    <label>Livro, capítulo ou roteiro<textarea name="source_text" rows="8" maxlength="40000" required placeholder="Cola aqui o texto da história ou do roteiro (mínimo 80 caracteres)…"></textarea></label>
+    <button class="button button-primary" type="submit">✨ Adaptar com IA e criar estrutura</button><p id="ai-adapt-status" class="field-hint" aria-live="polite"></p>
+  </form>
+</section>
+<div class="production-columns">
         <form id="production-job-form" class="production-form">
           <h4 id="production-form-title">Novo trabalho de produção</h4>
           <label>Tipo de trabalho<select name="job_type" id="production-job-type"><option value="video">Gerar vídeo</option><option value="image">Gerar imagem</option><option value="voice">Gerar narração/voz</option><option value="music">Gerar música</option><option value="storyboard">Preparar storyboard</option><option value="assembly">Guardar plano de montagem</option></select></label>
