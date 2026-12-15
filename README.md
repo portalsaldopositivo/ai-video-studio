@@ -1,31 +1,51 @@
 # AI Video Studio
 
-Independent application for creating audiovisual projects in two production modes:
+Aplicação independente para gerir projetos audiovisuais em duas modalidades, com persistência em Cloudflare D1 e R2.
 
-- **Totalmente IA:** AI-assisted creation of series, episodes, characters, scenes, dialogue, voice and music.
-- **Híbrido:** combine AI with user-provided images, video, audio, narration, subtitles and editing.
+## Modalidades
+- **Totalmente IA:** projetos, séries, personagens, cenários, episódios, cenas, guiões, prompts e pedidos de geração.
+- **Híbrido:** Biblioteca de Mídia, associação de ativos e linha temporal persistente com faixas de vídeo, áudio, voz e sobreposição.
 
-This repository is independent from the existing Editor IA, Editor de Livros, TinySize and Biblioteca Digital projects.
+## Infraestrutura
+- Worker: `src/index.js`
+- API de produção: `src/production.js`
+- Interface: `public/`
+- D1 binding: `DB`
+- R2 binding: `MEDIA_BUCKET`
+- Assets binding: `ASSETS`
 
-## Current foundation
+## Endpoints principais
+- `GET /api/health`
+- `GET/POST /api/production/jobs`
+- `GET /api/production/jobs/:id`
+- `POST /api/production/jobs/:id/refresh|resume|cancel`
+- `GET /api/production/providers`
+- `GET/POST /api/production/imports`
+- `GET/POST /api/production/checkpoints`
+- `GET/POST /api/production/timelines` (apenas projetos híbridos)
+- `POST /api/media/upload` e restantes rotas da Biblioteca de Mídia
 
-- Cloudflare Worker API entry point: `src/index.js`
-- Static application: `public/`
-- Cloudflare configuration: `wrangler.toml`
-- Health endpoint: `GET /api/health`
-- Projects endpoint: `GET /api/projects` (requires a configured D1 database)
+## Configuração de fornecedores de vídeo
+As credenciais devem ser guardadas nos Secrets da Cloudflare, nunca no código ou D1:
+- `REPLICATE_API_TOKEN` (secret)
+- `REPLICATE_VIDEO_MODEL` (variable no formato `owner/model`)
+- `FAL_KEY` (secret)
+- `FAL_VIDEO_MODEL` (variable com o identificador do modelo fal.ai)
 
-## Important
+O estúdio mostra quais os fornecedores configurados. Sem credenciais e modelo, os pedidos ficam guardados como pendentes de fornecedor. O suporte de parâmetros de cada modelo pode variar; confirma a documentação do modelo escolhido antes de usar em produção.
 
-This is the initial foundation, not a finished video-generation product. AI providers, persistent database, object storage, project editor and rendering pipeline still need to be configured and implemented. Do not store important work in this initial version.
+## Limites funcionais que devem ficar claros
+- A API já cria e acompanha pedidos de vídeo para Replicate e fal.ai; a compatibilidade final depende do modelo configurado e dos parâmetros que esse modelo aceita.
+- Os tipos imagem, voz, música e storyboard podem ser registados na fila, mas ainda não têm adaptadores de geração dedicados.
+- A linha temporal híbrida guarda a ordem, faixa, início e duração dos clips. Ainda não renderiza, mistura, aplica transições nem exporta MP4.
+- Importação de texto suporta TXT/Markdown e texto colado. PDF, DOCX e EPUB podem ser guardados como media, mas precisam de extração de texto antes de serem usados como argumento.
+- Os checkpoints guardam o contexto e as referências para retoma; não conseguem retomar uma tarefa externa que o fornecedor não disponibilize para consulta.
 
-## Cloudflare setup
+## Segurança e preservação
+- Rotas de API protegidas por sessão.
+- Credenciais externas apenas em Secrets/Variables.
+- Não executar reset destrutivo nem recriar a base de dados existente.
+- Manter o D1 atual e o bucket R2 atuais.
 
-1. Connect this private GitHub repository to the existing `ai-video-studio` Worker.
-2. Set the build/deploy configuration to use the repository root and Wrangler configuration.
-3. Create and bind a Cloudflare D1 database as `DB` before enabling project persistence.
-4. Configure object storage (R2) for uploaded and generated media in a later phase.
-
-## Data and continuity principles
-
-Project state, series bibles, character references, episode plans, scenes, assets and production checkpoints must be persisted server-side. Interrupted jobs must resume from the last completed checkpoint without repeating completed work.
+## Deploy
+O repositório está ligado ao Worker Cloudflare. Após a atualização do branch `main`, confirmar no painel que o deploy terminou e que D1 (`DB`) e R2 (`MEDIA_BUCKET`) estão ligados no ambiente **Production**. Validar `/api/health` antes de testar uploads e geração.
