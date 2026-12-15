@@ -2,7 +2,7 @@
   const $ = (s, root=document) => root.querySelector(s);
   const state = { projects: [], currentProject: null, series: [], currentSeries: null, characters: [], locations: [], episodes: [], scenes: [], currentEpisode: null, activeMode: null, sourceView: "home" };
   const status = $("#notice"), projectList = $("#project-list"), workspace = $("#project-workspace"), projectForm = $("#project-form"), seriesForm = $("#series-form");
-  const views = [".hero",".mode-grid","#home-projects","#studio-page","#workspace-placeholder","#project-workspace","#series-workspace"];
+  const views = [".hero",".mode-grid","#home-projects","#studio-page","#workspace-placeholder","#project-workspace","#series-workspace","#episode-workspace"];
   function notify(message,type="info"){status.querySelector("span").textContent=message;status.dataset.type=type;status.hidden=false;}
   function hideNotice(){status.hidden=true;}
   function escapeText(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
