@@ -35,3 +35,5 @@ footer{padding:22px 0 32px;border-top:1px solid #ffffff12;color:var(--muted);fon
 
 /* Episódios e cenas */
 .episode-card .button{margin-top:12px}.episode-card .record-card-heading{margin-bottom:8px}
+
+.episode-character-controls{display:grid;gap:8px;margin:12px 0 18px}.inline-controls{display:flex;gap:10px;align-items:center}.inline-controls select{flex:1;min-width:0}.inline-controls button{white-space:nowrap}@media(max-width:560px){.inline-controls{align-items:stretch;flex-direction:column}}
