@@ -102,6 +102,22 @@
     <button class="button button-primary" type="submit">✨ Adaptar com IA e criar estrutura</button><p id="ai-adapt-status" class="field-hint" aria-live="polite"></p>
   </form>
 </section>
+<section class="workspace-panel full-panel" id="production-batch-panel">
+  <div class="panel-heading"><div><p class="eyebrow">PRODUÇÃO AUTOMÁTICA</p><h3>Produzir episódio por cenas</h3></div><span class="project-mode">Pipeline automático</span></div>
+  <p class="panel-help">Cria pedidos para cada cena do episódio, aproveitando as personagens, os cenários, os diálogos e o estilo visual já definidos. Podes acompanhar tudo na fila de produção.</p>
+  <form id="production-batch-form" class="production-form">
+    <label>Episódio<select id="batch-episode" name="episode_id" required><option value="">Escolhe um episódio</option></select></label>
+    <label>Fornecedor de vídeo/imagem/áudio<select id="batch-provider" name="provider"><option value="replicate">Replicate</option><option value="fal">fal.ai</option></select></label>
+    <fieldset class="batch-types"><legend>O que pretendes gerar em cada cena?</legend>
+      <label><input type="checkbox" name="types" value="video" checked> Vídeo animado</label>
+      <label><input type="checkbox" name="types" value="image"> Imagem de referência</label>
+      <label><input type="checkbox" name="types" value="voice"> Voz e diálogos</label>
+      <label><input type="checkbox" name="types" value="music"> Música e ambiente</label>
+    </fieldset>
+    <button class="button button-primary" type="submit">▶ Iniciar produção automática do episódio</button>
+    <p id="production-batch-status" class="field-hint" aria-live="polite"></p>
+  </form>
+</section>
 <div class="production-columns">
         <form id="production-job-form" class="production-form">
           <h4 id="production-form-title">Novo trabalho de produção</h4>
