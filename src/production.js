@@ -70,7 +70,10 @@ async function startProvider(env,provider,input,type="video"){
     // como campos de entrada do modelo: cada modelo valida o seu próprio schema.
     const replicateInput={...(input.replicate_input&&typeof input.replicate_input==="object"?input.replicate_input:{}),prompt:String(input.prompt||"").trim()};
     if(!replicateInput.prompt)throw fail("O pedido ao Replicate precisa de um prompt.",400);
-    const response=await fetch("https://api.replicate.com/v1/predictions",{method:"POST",headers:{"Authorization":"Bearer "+env.REPLICATE_API_TOKEN,"Content-Type":"application/json","Prefer":"wait=1"},body:JSON.stringify({version:model,input:replicateInput})});
+    const isModelSlug=String(model).includes("/");
+    const endpoint=isModelSlug?"https://api.replicate.com/v1/models/"+model+"/predictions":"https://api.replicate.com/v1/predictions";
+    const payload=isModelSlug?{input:replicateInput}:{version:model,input:replicateInput};
+    const response=await fetch(endpoint,{method:"POST",headers:{"Authorization":"Bearer "+env.REPLICATE_API_TOKEN,"Content-Type":"application/json","Prefer":"wait=1"},body:JSON.stringify(payload)});
     const data=await response.json().catch(()=>({}));
     if(!response.ok)throw fail(data.detail||data.title||data.error||"O Replicate recusou o pedido de geração.",502);
     return {model,provider_job_id:data.id||null,status_url:data.urls?.get||null,result_url:findOutputUrl(data.output),provider_status:data.status||"starting",raw:data};
