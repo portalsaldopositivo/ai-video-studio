@@ -127,7 +127,8 @@
     ]);
     $("#provider-replicate").textContent=p.providers?.replicate?.configured?"Ligado":"Não configurado";
     $("#provider-fal").textContent=p.providers?.fal?.configured?"Ligado":"Não configurado";
-    $("#production-provider").querySelectorAll('option[value="replicate"],option[value="fal"]').forEach(o=>{const key=o.value;o.disabled=false;o.textContent=(key==="fal"?"fal.ai":"Replicate")+(p.providers?.[key]?.configured?" — disponível":" — ainda não configurado");});
+    $("#production-provider").querySelectorAll('option[value="cloudflare"],option[value="replicate"],option[value="fal"]').forEach(o=>{const key=o.value;const label=key==="cloudflare"?"Cloudflare AI — vídeo/imagem":key==="fal"?"fal.ai":"Replicate";o.disabled=false;o.textContent=label+(p.providers?.[key]?.configured?" — disponível":" — ainda não configurado");});
+    $("#batch-provider").querySelectorAll('option[value="cloudflare"],option[value="replicate"],option[value="fal"]').forEach(o=>{const key=o.value;const label=key==="cloudflare"?"Cloudflare AI — vídeo/imagem":key==="fal"?"fal.ai":"Replicate";o.disabled=false;o.textContent=label+(p.providers?.[key]?.configured?" — disponível":" — ainda não configurado");});
     $("#production-episode").innerHTML='<option value="">Projeto/série inteira</option>'+state.episodes.map(x=>'<option value="'+escapeText(x.id)+'">E'+escapeText(x.episode_number)+' — '+escapeText(x.title)+'</option>').join("");
     refreshBatchEpisodeOptions();
     renderProductionJobs(j.jobs||[]);
