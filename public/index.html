@@ -9,6 +9,20 @@
   <link rel="stylesheet" href="/styles.css?v=8">
 </head>
 <body>
+  <section id="login-screen" class="login-screen" hidden>
+    <form id="login-form" class="login-card">
+      <div class="brand-mark login-mark">▶</div>
+      <p class="eyebrow">ÁREA PRIVADA</p>
+      <h1>AI Video <span>Studio</span></h1>
+      <p class="login-description">Introduz a tua senha para entrar no estúdio e aceder aos teus projetos.</p>
+      <label for="studio-password">Senha de acesso</label>
+      <input id="studio-password" name="password" type="password" autocomplete="current-password" required>
+      <p id="login-error" class="login-error" role="alert"></p>
+      <button class="button button-primary submit-button" type="submit">Entrar no estúdio</button>
+      <small>A sessão termina automaticamente após 12 horas.</small>
+    </form>
+  </section>
+
   <header class="topbar">
     <a class="brand" href="/" aria-label="AI Video Studio"><span class="brand-mark">▶</span><span>AI Video <strong>Studio</strong></span></a>
     <div class="connection"><i id="connection-dot"></i><span id="connection-label">A verificar ligação…</span></div>
