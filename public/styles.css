@@ -39,3 +39,9 @@ footer{padding:22px 0 32px;border-top:1px solid #ffffff12;color:var(--muted);fon
 .episode-character-controls{display:grid;gap:8px;margin:12px 0 18px}.inline-controls{display:flex;gap:10px;align-items:center}.inline-controls select{flex:1;min-width:0}.inline-controls button{white-space:nowrap}@media(max-width:560px){.inline-controls{align-items:stretch;flex-direction:column}}
 
 .multi-label{display:block;color:#dce0f2;font-size:12px;font-weight:650;margin:8px 0}.field-hint{color:var(--muted);font-size:11px;margin:5px 0 12px}#episode-location-select{width:100%;min-height:110px;border:1px solid #414b68;border-radius:9px;background:#101526;color:var(--text);padding:8px}#scene-form select[multiple]{min-height:100px}
+
+.login-screen{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:22px;background:radial-gradient(ellipse at 50% 0%,#29264e 0,transparent 55%),#101322}
+.login-screen[hidden]{display:none!important}
+.login-card{width:min(420px,100%);padding:30px;border:1px solid var(--line);border-radius:20px;background:#191e31;box-shadow:0 24px 80px #0008;display:flex;flex-direction:column;gap:13px}
+.login-mark{margin-bottom:5px}.login-card h1{font-size:34px;letter-spacing:-1px;margin:0}.login-card h1 span{color:#ad9cff}.login-description{color:var(--muted);font-size:13px;margin:0 0 4px}.login-card label{font-size:12px;font-weight:700}.login-card input{width:100%;padding:12px;border:1px solid #414b68;border-radius:9px;background:#101526;color:var(--text)}.login-error{min-height:18px;margin:0;color:#ffaaaa;font-size:12px}.login-card small{color:var(--muted);font-size:10px;text-align:center}
+body:not(.authenticated)>header,body:not(.authenticated)>main{display:none}
