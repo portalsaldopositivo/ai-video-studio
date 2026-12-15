@@ -39,7 +39,7 @@ async function ensure(db){
 }
 function providerModel(env,provider,type){
   const upper=String(type||"video").toUpperCase();
-  if(provider==="replicate")return env["REPLICATE_"+upper+"_MODEL"]||(type==="video"?env.REPLICATE_VIDEO_MODEL:null);
+  if(provider==="replicate")return env["REPLICATE_"+upper+"_MODEL"]||(type==="video"?(env.REPLICATE_VIDEO_MODEL||"minimax/hailuo-2.3"):null);
   if(provider==="fal")return env["FAL_"+upper+"_MODEL"]||(type==="video"?env.FAL_VIDEO_MODEL:null);
   return null;
 }
