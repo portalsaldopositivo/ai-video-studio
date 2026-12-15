@@ -201,6 +201,52 @@ async function refreshShotstack(env,job){
   return fresh;
 }
 
+async function adaptStoryWithAI(request,env){
+  if(!env.AI)throw fail('Workers AI não está ligado neste ambiente. Ativa o binding AI nas definições do Worker.',409);
+  const body=await request.json().catch(()=>({}));
+  if(!body.project_id)throw fail('Indica o projeto.');
+  const project=await env.DB.prepare('SELECT id,mode FROM projects WHERE id=?').bind(body.project_id).first();
+  if(!project)throw fail('Projeto não encontrado.',404);
+  if(project.mode!=='ai')throw fail('A adaptação automática pertence ao modo Totalmente IA.',409);
+  const source=String(body.source_text||'').trim();
+  if(source.length<80)throw fail('O texto precisa de pelo menos 80 caracteres.');
+  if(source.length>40000)throw fail('O texto ultrapassa o limite de 40 mil caracteres.',413);
+  const title=String(body.title||'Nova série').trim().slice(0,160);
+  const genre=String(body.genre||'Animação').trim().slice(0,120);
+  const style=body.animation_style==='2d'?'Animação 2D':'Animação 3D';
+  const count=Math.max(1,Math.min(3,Number(body.episode_count)||2));
+  const model=String(env.STUDIO_TEXT_MODEL||'@cf/meta/llama-3.1-8b-instruct-fast');
+  const system='És argumentista e realizador de animação. Escreve em português. Adapta fielmente o material fornecido. Cria cenas com ações físicas, movimento corporal, expressões, gestos e movimento de câmara. Mantém as personagens visualmente consistentes.';
+  const prompt='Cria uma série '+style+' do género '+genre+' com exatamente '+count+' episódios. Título: '+title+'. Responde apenas JSON válido neste formato: '+JSON.stringify({description:'resumo',characters:[{name:'nome',appearance:'aparência visual consistente',personality:'personalidade',voice_profile:'perfil vocal'}],locations:[{name:'nome',description:'descrição',visual_style:'estilo'}],episodes:[{title:'título',synopsis:'sinopse',scenes:[{title:'título',description:'ação com movimento',dialogue:[{character:'nome',text:'fala'}],visual_prompt:'prompt de vídeo detalhado com movimento, gestos, câmara, luz e continuidade',audio_config:'som e música',characters:['nome'],locations:['nome']}]}]})+'. Regras: 2 cenas por episódio, 2 a 4 personagens, 1 a 3 cenários. Os nomes nas cenas devem corresponder aos nomes definidos. Não inventes acontecimentos que contrariem o texto. Material de origem:\n'+source;
+  let generated;
+  try{generated=await env.AI.run(model,{messages:[{role:'system',content:system},{role:'user',content:prompt}],max_tokens:5000,temperature:0.45});}catch(error){throw fail('Erro ao gerar adaptação: '+String(error.message||error),502);}
+  let raw=String(generated.response||'').trim();
+  if(raw.startsWith('```'))raw=raw.replace(/^```[a-zA-Z]*\s*/,'').replace(/\s*```$/,'');
+  const first=raw.indexOf('{'),last=raw.lastIndexOf('}');
+  if(first<0||last<=first)throw fail('A IA não devolveu uma estrutura completa. Tenta um texto mais curto.',502);
+  let data;try{data=JSON.parse(raw.slice(first,last+1));}catch(error){throw fail('A resposta da IA não veio em JSON válido. Tenta novamente.',502);}
+  const chars=(Array.isArray(data.characters)?data.characters:[]).slice(0,4);
+  const places=(Array.isArray(data.locations)?data.locations:[]).slice(0,3);
+  const episodes=(Array.isArray(data.episodes)?data.episodes:[]).slice(0,count);
+  if(!episodes.length)throw fail('A IA não criou episódios. Tenta novamente.',502);
+  const seriesId=id(),batch=[];
+  batch.push(env.DB.prepare('INSERT INTO series (id,project_id,title,description,genre,style,bible) VALUES (?,?,?,?,?,?,?)').bind(seriesId,project.id,title,String(data.description||'').slice(0,4000),genre,style,JSON.stringify({animation_style:style,continuity:'Manter aparência, voz e personalidade consistentes.'})));
+  const charIds=new Map(),placeIds=new Map();
+  for(const c of chars){const name=String(c.name||'Personagem').trim().slice(0,160),cid=id();charIds.set(name,cid);batch.push(env.DB.prepare('INSERT INTO characters (id,series_id,name,personality,appearance,voice_profile,reference_assets) VALUES (?,?,?,?,?,?,?)').bind(cid,seriesId,name,String(c.personality||'').slice(0,2000),String(c.appearance||'').slice(0,4000),JSON.stringify({description:String(c.voice_profile||'Voz natural em português')}),'[]'));}
+  for(const p of places){const name=String(p.name||'Cenário').trim().slice(0,160),pid=id();placeIds.set(name,pid);batch.push(env.DB.prepare('INSERT INTO locations (id,series_id,name,description,visual_style,reference_assets) VALUES (?,?,?,?,?,?)').bind(pid,seriesId,name,String(p.description||'').slice(0,3000),String(p.visual_style||style).slice(0,2000),'[]'));}
+  let sceneCount=0;
+  for(let ei=0;ei<episodes.length;ei++){const ep=episodes[ei],eid=id(),usedChars=new Set(),usedPlaces=new Set();batch.push(env.DB.prepare('INSERT INTO episodes (id,series_id,title,episode_number,synopsis,status) VALUES (?,?,?,?,?,?)').bind(eid,seriesId,String(ep.title||('Episódio '+(ei+1))).slice(0,160),ei+1,String(ep.synopsis||'').slice(0,4000),'draft'));
+    const scenes=(Array.isArray(ep.scenes)?ep.scenes:[]).slice(0,2);
+    for(let si=0;si<scenes.length;si++){const sc=scenes[si],sid=id();batch.push(env.DB.prepare('INSERT INTO scenes (id,episode_id,scene_number,title,description,dialogue,visual_prompt,audio_config,status) VALUES (?,?,?,?,?,?,?,?,?)').bind(sid,eid,si+1,String(sc.title||('Cena '+(si+1))).slice(0,160),String(sc.description||'').slice(0,4000),JSON.stringify(Array.isArray(sc.dialogue)?sc.dialogue:[]),String(sc.visual_prompt||sc.description||'').slice(0,10000),JSON.stringify({description:String(sc.audio_config||'')}),'pending'));
+      for(const n of (Array.isArray(sc.characters)?sc.characters:[])){const cid=charIds.get(String(n).trim());if(cid){usedChars.add(cid);batch.push(env.DB.prepare('INSERT OR IGNORE INTO scene_characters (id,scene_id,character_id) VALUES (?,?,?)').bind(id(),sid,cid));}}
+      for(const n of (Array.isArray(sc.locations)?sc.locations:[])){const pid=placeIds.get(String(n).trim());if(pid){usedPlaces.add(pid);batch.push(env.DB.prepare('INSERT OR IGNORE INTO scene_locations (id,scene_id,location_id) VALUES (?,?,?)').bind(id(),sid,pid));}}sceneCount++;}
+    for(const cid of usedChars)batch.push(env.DB.prepare('INSERT OR IGNORE INTO episode_characters (id,episode_id,character_id) VALUES (?,?,?)').bind(id(),eid,cid));
+    for(const pid of usedPlaces)batch.push(env.DB.prepare('INSERT OR IGNORE INTO episode_locations (id,episode_id,location_id) VALUES (?,?,?)').bind(id(),eid,pid));
+  }
+  await env.DB.batch(batch);
+  await env.DB.prepare('INSERT INTO production_checkpoints_v2 (id,project_id,series_id,checkpoint_name,state_json) VALUES (?,?,?,?,?)').bind(id(),project.id,seriesId,'Estrutura narrativa criada por IA',JSON.stringify({series_id:seriesId,animation_style:style,episodes:episodes.length,scenes:sceneCount,created_at:stamp()})).run();
+  return json({created:true,series:{id:seriesId,title:title,description:String(data.description||''),genre:genre,style:style},episodes:episodes.length,scenes:sceneCount,characters:chars.length,locations:places.length,model:model,message:'Série, personagens, cenários, episódios e cenas criados e guardados.'},201);
+}
 export async function handleProduction(request,env,url){
   if(!env.DB)return json({error:"database_not_configured",message:"A base de dados não está configurada neste ambiente."},503);
   await ensure(env.DB);
