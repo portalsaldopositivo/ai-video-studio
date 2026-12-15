@@ -8,7 +8,8 @@ Estúdio audiovisual independente com duas áreas separadas: **Totalmente IA** e
 - Gestão de séries, personagens, cenários, episódios e cenas, incluindo edição, eliminação recuperável, reposição e associações.
 - Biblioteca privada de imagens, vídeos e áudio, com upload, substituição, reutilização e lixeira.
 - Centro de produção com fila persistente, checkpoints, importação de texto e retoma de tarefas.
-- Pedidos de vídeo para Replicate e fal.ai; adaptadores configuráveis para imagem, voz e música, conforme os modelos e formatos de entrada suportados por cada fornecedor.
+- Geração prioritária de vídeo e imagem pela Cloudflare AI (`env.AI.run`), com Grok Imagine Video e Grok Imagine Image como modelos predefinidos; Replicate e fal.ai continuam como alternativas para outros tipos e fornecedores.
+- O pipeline automático por cenas envia prompts completos à Cloudflare AI e guarda resultados no R2 quando o armazenamento está ligado.
 - Produção em lote por episódio: cria tarefas para cada cena com contexto de personagens, cenários, diálogos e orientação visual.
 - Linha temporal híbrida persistente e exportação MP4 através do Shotstack.
 - URLs temporários assinados para o serviço externo de renderização; os ficheiros finais podem ser copiados para o R2.
@@ -26,7 +27,7 @@ O ficheiro `wrangler.toml` mantém o D1 `ai-video-studio-db` e o bucket `ai-vide
 
 ## Secrets e Variables necessários
 
-Adicionar no ambiente **Production** do Worker Cloudflare, nunca no código:
+A Cloudflare AI usa o binding `AI` já definido em `wrangler.toml`; não é necessário criar uma chave API no código. Para os modelos xAI do catálogo, ativa o AI Gateway Unified Billing ou configura o fornecedor no Gateway. Os modelos de vídeo/imagem são faturados conforme o uso e não fazem parte automaticamente do limite gratuito de geração de texto. Se quiseres substituir os modelos predefinidos, define as Variables opcionais abaixo.\n\nAdicionar no ambiente **Production** do Worker Cloudflare, nunca no código:
 
 | Nome | Tipo | Para quê |
 |---|---|---|
@@ -41,6 +42,8 @@ Adicionar no ambiente **Production** do Worker Cloudflare, nunca no código:
 | `FAL_IMAGE_MODEL` | Variable | Identificador do modelo de imagem fal.ai |
 | `FAL_VOICE_MODEL` | Variable | Identificador do modelo de voz fal.ai |
 | `FAL_MUSIC_MODEL` | Variable | Identificador do modelo de música fal.ai |
+| `CLOUDFLARE_VIDEO_MODEL` | Variable opcional | Modelo de vídeo; predefinição `xai/grok-imagine-video` |
+| `CLOUDFLARE_IMAGE_MODEL` | Variable opcional | Modelo de imagem; predefinição `xai/grok-imagine-image` |
 | `SHOTSTACK_API_KEY` | Secret | Renderização e exportação MP4 |
 | `SHOTSTACK_ENV` | Variable | `stage` para testes ou `v1` para produção |
 | `MEDIA_SIGNING_SECRET` | Secret opcional | Chave dedicada para assinar URLs temporários; se omitida, usa a palavra-passe do estúdio |
@@ -53,7 +56,7 @@ Os modelos são independentes: não basta adicionar apenas a chave do fornecedor
 2. Entrar no estúdio e criar um projeto de teste IA e outro híbrido.
 3. Criar uma série, personagens, cenários, episódio e cenas; testar edição, lixeira e reposição.
 4. Na produção em lote, iniciar tarefas de imagem/voz/música/vídeo para as cenas.
-5. No projeto híbrido, carregar media, criar uma montagem e exportar MP4 com Shotstack.
+5. Na produção, escolher Cloudflare AI para gerar uma cena de vídeo (5 s por predefinição) ou uma imagem; verificar o resultado na Biblioteca de Mídia.\n6. No projeto híbrido, carregar media, criar uma montagem e exportar MP4 com Shotstack.
 6. Atualizar os trabalhos e confirmar que os resultados ficam na Biblioteca de Mídia.
 
 ## Limites operacionais
