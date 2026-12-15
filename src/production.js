@@ -84,12 +84,14 @@ async function saveGeneratedAsset(env,job,resultUrl){
   if(bytes.byteLength>25*1024*1024)throw fail("O resultado excede o limite de armazenamento automático de 25 MB.",413);
   const ext=contentType.includes("mp4")?".mp4":contentType.includes("webm")?".webm":contentType.includes("png")?".png":contentType.includes("jpeg")?".jpg":contentType.includes("wav")?".wav":contentType.includes("mpeg")?".mp3":contentType.includes("ogg")?".ogg":contentType.includes("gif")?".gif":".bin";
   const assetId=id(),key="media/"+job.project_id+"/"+assetId;
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS media_files (id TEXT PRIMARY KEY,project_id TEXT NOT NULL,owner_type TEXT NOT NULL,owner_id TEXT NOT NULL,asset_type TEXT NOT NULL,file_name TEXT NOT NULL,storage_key TEXT NOT NULL UNIQUE,content_type TEXT NOT NULL,file_size INTEGER NOT NULL,metadata TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP,updated_at TEXT DEFAULT CURRENT_TIMESTAMP,deleted_at TEXT)").run();
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS media_attachments (id TEXT PRIMARY KEY,media_id TEXT NOT NULL,owner_type TEXT NOT NULL,owner_id TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP,UNIQUE(media_id,owner_type,owner_id))").run();
   await env.MEDIA_BUCKET.put(key,bytes,{httpMetadata:{contentType,cacheControl:"private, no-store"}});
   const ownerType=job.scene_id?"scene":job.episode_id?"episode":"project";
   const ownerId=job.scene_id||job.episode_id||job.project_id;
   try{
     await env.DB.prepare("INSERT INTO media_files (id,project_id,owner_type,owner_id,asset_type,file_name,storage_key,content_type,file_size,metadata) VALUES (?,?,?,?,?,?,?,?,?,?)")
-      .bind(assetId,job.project_id,ownerType,ownerId,job.job_type,"gerado-"+job.job_type+"-"+assetId.slice(0,8)+ext,key,contentType,bytes.byteLength,JSON.stringify({generated:true,job_id:job.id,provider:job.provider})).run();
+      .bind(assetId,job.project_id,ownerType,ownerId,job.job_type==="video"?"video":job.job_type==="image"?"image":"audio","gerado-"+job.job_type+"-"+assetId.slice(0,8)+ext,key,contentType,bytes.byteLength,JSON.stringify({generated:true,job_id:job.id,provider:job.provider})).run();
     await env.DB.prepare("INSERT OR IGNORE INTO media_attachments (id,media_id,owner_type,owner_id) VALUES (?,?,?,?,?)").bind(id(),assetId,ownerType,ownerId).run();
     await env.DB.prepare("UPDATE production_jobs SET asset_id=?,result_content_type=?,updated_at=? WHERE id=?").bind(assetId,contentType,stamp(),job.id).run();
   }catch(error){await env.MEDIA_BUCKET.delete(key);throw error;}
@@ -200,7 +202,8 @@ export async function handleProduction(request,env,url){
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(jobId,body.project_id,body.series_id||null,body.episode_id||null,body.scene_id||null,mode,type,provider||null,providerInfo.model||null,status,String(input.prompt||""),JSON.stringify(input),JSON.stringify(providerInfo.raw||{}),providerInfo.provider_job_id||null,providerInfo.status_url||null,providerInfo.result_url||null,null,status==="completed"?100:0,stamp(),stamp(),status==="completed"?stamp():null).run();
     const steps=["Preparar entrada","Gerar conteúdo","Rever resultado","Guardar ficheiro","Concluir produção"];
     for(let i=0;i<steps.length;i++)await env.DB.prepare("INSERT INTO production_job_steps (id,job_id,step_key,title,status) VALUES (?,?,?,?,?)").bind(id(),jobId,"step_"+(i+1),steps[i],i===0?"ready":"pending").run();
-    const job=await env.DB.prepare("SELECT * FROM production_jobs WHERE id=?").bind(jobId).first();
+    let job=await env.DB.prepare("SELECT * FROM production_jobs WHERE id=?").bind(jobId).first();
+    if(job.status==="completed"&&job.result_url&&env.MEDIA_BUCKET){try{await saveGeneratedAsset(env,job,job.result_url);job=await env.DB.prepare("SELECT * FROM production_jobs WHERE id=?").bind(jobId).first();}catch(error){await env.DB.prepare("UPDATE production_jobs SET error_message=? WHERE id=?").bind("Geração concluída; cópia automática pendente: "+error.message,jobId).run();}}
     return json({job,provider_started:!!providerInfo.provider_job_id,message:status==="waiting_provider"?"Trabalho guardado. Configura um fornecedor compatível para iniciar a geração.":"Pedido enviado ao fornecedor; consulta o estado na fila de produção."},201);
   }
   const jobMatch=path.match(/^\/api\/production\/jobs\/([^/]+)(?:\/(refresh|resume|cancel))?$/);
