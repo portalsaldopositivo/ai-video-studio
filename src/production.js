@@ -39,6 +39,11 @@ async function ensure(db){
 }
 function providerModel(env,provider,type){
   const upper=String(type||"video").toUpperCase();
+  if(provider==="cloudflare"){
+    if(type==="video")return env.CLOUDFLARE_VIDEO_MODEL||"xai/grok-imagine-video";
+    if(type==="image")return env.CLOUDFLARE_IMAGE_MODEL||"xai/grok-imagine-image";
+    return null;
+  }
   if(provider==="replicate")return env["REPLICATE_"+upper+"_MODEL"]||(type==="video"?(env.REPLICATE_VIDEO_MODEL||"minimax/hailuo-2.3"):null);
   if(provider==="fal")return env["FAL_"+upper+"_MODEL"]||(type==="video"?env.FAL_VIDEO_MODEL:null);
   return null;
@@ -47,10 +52,12 @@ function providers(env){
   const result={};
   for(const type of ["video","image","voice","music"]){
     result[type]={
+      cloudflare:{configured:!!(env.AI&&providerModel(env,"cloudflare",type)),model:providerModel(env,"cloudflare",type),capability:type},
       replicate:{configured:!!(env.REPLICATE_API_TOKEN&&providerModel(env,"replicate",type)),model:providerModel(env,"replicate",type),capability:type},
       fal:{configured:!!(env.FAL_KEY&&providerModel(env,"fal",type)),model:providerModel(env,"fal",type),capability:type}
     };
   }
+  result.cloudflare={configured:!!(env.AI&&providerModel(env,"cloudflare","video")),model:providerModel(env,"cloudflare","video"),capability:"video"};
   result.replicate={configured:!!(env.REPLICATE_API_TOKEN&&providerModel(env,"replicate","video")),model:providerModel(env,"replicate","video"),capability:"video"};
   result.fal={configured:!!(env.FAL_KEY&&providerModel(env,"fal","video")),model:providerModel(env,"fal","video"),capability:"video"};
   return result;
@@ -63,6 +70,26 @@ const findOutputUrl=value=>{
 };
 async function startProvider(env,provider,input,type="video"){
   const model=providerModel(env,provider,type);
+  if(provider==="cloudflare"){
+    if(!env.AI||!model)throw fail("A IA da Cloudflare não está disponível neste ambiente.",409);
+    if(!["video","image"].includes(type))throw fail("A integração Cloudflare atual gera vídeo e imagem. Para voz e música, escolhe um fornecedor compatível.",409);
+    const prompt=String(input.prompt||"").trim();
+    if(!prompt)throw fail("O pedido à IA da Cloudflare precisa de um prompt.",400);
+    const payload=type==="video"?{
+      prompt,
+      aspect_ratio:["1:1","16:9","9:16","4:3","3:4","3:2","2:3"].includes(input.aspect_ratio)?input.aspect_ratio:"16:9",
+      duration:Math.max(1,Math.min(15,Number(input.duration)||5)),
+      resolution:input.resolution==="480p"?"480p":"720p"
+    }:{
+      prompt,
+      aspect_ratio:["1:1","16:9","9:16","4:3","3:4","3:2","2:3"].includes(input.aspect_ratio)?input.aspect_ratio:"16:9"
+    };
+    const data=await env.AI.run(model,payload);
+    const resultUrl=findOutputUrl(data?.result||data);
+    const state=String(data?.state||data?.status||"").toLowerCase();
+    if(!resultUrl)throw fail(data?.error||data?.message||"A Cloudflare não devolveu um ficheiro de resultado. Verifica o AI Gateway e os créditos Unified Billing.",502);
+    return {model,provider_job_id:null,status_url:null,result_url:resultUrl,provider_status:"succeeded",raw:data};
+  }
   if(provider==="replicate"){
     if(!env.REPLICATE_API_TOKEN||!model)throw fail("Replicate não está configurado para "+type+". Define REPLICATE_API_TOKEN e REPLICATE_"+type.toUpperCase()+"_MODEL nos Secrets/Variables da Cloudflare.",409);
     // O endpoint unificado aceita modelos oficiais (owner/name), modelos comunitários
@@ -252,7 +279,7 @@ export async function handleProduction(request,env,url){
   await ensure(env.DB);
   const path=url.pathname;
   if(path==="/api/production/adapt"&&request.method==="POST")return await adaptStoryWithAI(request,env);
-  if(path==="/api/production/providers"&&request.method==="GET")return json({providers:providers(env),generation_ready:Object.values(providers(env)).some(x=>x.configured),note:"As chaves ficam nos Secrets da Cloudflare; nunca são guardadas na base de dados."});
+  if(path==="/api/production/providers"&&request.method==="GET")return json({providers:providers(env),generation_ready:Object.values(providers(env)).some(x=>x.configured),note:"Cloudflare AI gera vídeo e imagem pelo binding AI; os modelos de terceiros do catálogo exigem Unified Billing ou configuração de fornecedor no AI Gateway."});
   if(path==="/api/production/batch"&&request.method==="POST"){
     const body=await request.json().catch(()=>({}));
     if(!body.project_id||!body.episode_id)throw fail("Indica o projeto e o episódio.");
@@ -265,6 +292,7 @@ export async function handleProduction(request,env,url){
     const requested=Array.isArray(body.types)?body.types:["image","voice","video"];
     const types=[...new Set(requested.filter(x=>["image","voice","music","video"].includes(x)))];
     if(!types.length)throw fail("Seleciona pelo menos um tipo de produção.");
+    if(provider==="cloudflare"&&types.some(type=>!["video","image"].includes(type)))throw fail("A integração Cloudflare já está disponível para vídeo e imagem. Para voz e música, retira essas opções ou escolhe Replicate/fal.ai.");
     const created=[];
     for(const scene of scenes.results){
       const [cast,places]=await Promise.all([
@@ -282,7 +310,7 @@ export async function handleProduction(request,env,url){
           "Vídeo da cena "+scene.scene_number+" de "+episode.title+". "+(scene.visual_prompt||scene.description||"")+". Personagens: "+characterText+". Cenário: "+locationText+". Diálogo: "+dialogueText+". Continuidade rigorosa com a série.";
         const jobId=id(),input={prompt,scene_number:scene.scene_number,episode_title:episode.title,series_title:episode.series_title,genre:episode.genre,style:episode.style,characters:cast.results||[],locations:places.results||[],dialogue:dialogueText,mode:project.mode};
         let status="waiting_provider",info={};
-        if(provider==="replicate"||provider==="fal"){
+        if(provider==="cloudflare"||provider==="replicate"||provider==="fal"){
           try{info=await startProvider(env,provider,input,type);status=info.provider_status==="succeeded"?"completed":info.provider_status==="failed"?"failed":"processing";}
           catch(error){if(error.status!==409)throw error;}
         }
@@ -341,7 +369,7 @@ export async function handleProduction(request,env,url){
     const input=body.input&&typeof body.input==="object"?body.input:{prompt:String(body.prompt||"")};
     if(!input.prompt&&!["assembly"].includes(type))throw fail("É necessário indicar uma descrição/prompt para a produção.");
     let status="draft",providerInfo={};
-    if(["video","image","voice","music"].includes(type)&&(provider==="replicate"||provider==="fal")){
+    if(["video","image","voice","music"].includes(type)&&(provider==="cloudflare"||provider==="replicate"||provider==="fal")){
       try{providerInfo=await startProvider(env,provider,input,type);status=providerInfo.provider_status==="succeeded"?"completed":providerInfo.provider_status==="failed"?"failed":"processing";}
       catch(error){if(error.status===409)status="waiting_provider";else throw error;}
     }else if(type!=="assembly"){status="waiting_provider";}
