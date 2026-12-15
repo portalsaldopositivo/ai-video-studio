@@ -369,9 +369,77 @@ const handleEpisodeCharacters = async (request, env, url) => {
   return json({ error: "method_not_allowed" }, 405);
 };
 
+
+const getCookie = (request, name) => {
+  const raw = request.headers.get("Cookie") || "";
+  const item = raw.split(";").map(v => v.trim()).find(v => v.startsWith(name + "="));
+  return item ? decodeURIComponent(item.slice(name.length + 1)) : "";
+};
+const sessionCookie = (value, maxAge) => new Response(null, {headers:{
+  "set-cookie": "studio_session=" + value + "; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=" + maxAge
+}});
+const sessionKey = async (secret) => crypto.subtle.importKey(
+  "raw", new TextEncoder().encode(secret), {name:"HMAC",hash:"SHA-256"}, false, ["sign","verify"]
+);
+const signSession = async (expiry, secret) => {
+  const key=await sessionKey(secret);
+  const sig=new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(String(expiry))));
+  let binary=""; for(const byte of sig) binary+=String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+};
+const validSession = async (request, secret) => {
+  const value=getCookie(request,"studio_session");
+  const match=value.match(/^(\d{10,})\.([A-Za-z0-9_-]+)$/);
+  if(!match || Number(match[1])<Math.floor(Date.now()/1000)) return false;
+  const expected=await signSession(match[1],secret);
+  return expected===match[2];
+};
+const handleAuth = async (request, env, url) => {
+  const secret=env.STUDIO_ACCESS_PASSWORD;
+  if(url.pathname==="/api/auth/session" && request.method==="GET"){
+    if(!secret)return json({authenticated:false,configured:false},503);
+    return json({authenticated:await validSession(request,secret),configured:true});
+  }
+  if(url.pathname==="/api/auth/login" && request.method==="POST"){
+    if(!secret)return json({error:"not_configured",message:"A senha privada ainda não foi configurada na Cloudflare."},503);
+    if(request.headers.get("Origin")!==url.origin)return json({error:"forbidden",message:"Origem não autorizada."},403);
+    const body=await readJson(request,4096);
+    const password=typeof body.password==="string"?body.password:"";
+    const a=new TextEncoder().encode(password),b=new TextEncoder().encode(secret);
+    let diff=a.length^b.length; for(let i=0;i<Math.max(a.length,b.length);i++)diff|=(a[i]||0)^(b[i]||0);
+    if(diff!==0)return json({error:"unauthorized",message:"Senha incorreta."},401);
+    const expiry=Math.floor(Date.now()/1000)+43200;
+    const signature=await signSession(expiry,secret);
+    return new Response(JSON.stringify({authenticated:true}),{headers:{
+      "content-type":"application/json; charset=utf-8","cache-control":"no-store",
+      "set-cookie":"studio_session="+expiry+"."+signature+"; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200"
+    }});
+  }
+  if(url.pathname==="/api/auth/logout" && request.method==="POST"){
+    if(request.headers.get("Origin")!==url.origin)return json({error:"forbidden",message:"Origem não autorizada."},403);
+    return new Response(JSON.stringify({authenticated:false}),{headers:{
+      "content-type":"application/json; charset=utf-8","cache-control":"no-store",
+      "set-cookie":"studio_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0"
+    }});
+  }
+  return json({error:"not_found",message:"Endpoint não encontrado."},404);
+};
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+
+    if (url.pathname.startsWith("/api/auth/")) return await handleAuth(request, env, url);
+    if (url.pathname !== "/api/health") {
+      if (!env.STUDIO_ACCESS_PASSWORD) {
+        if (url.pathname.startsWith("/api/")) return json({error:"not_configured",message:"Configura STUDIO_ACCESS_PASSWORD nos Secrets da Cloudflare."},503);
+        return new Response("Configura a senha privada do estúdio na Cloudflare.",{status:503,headers:{"content-type":"text/plain; charset=utf-8"}});
+      }
+      if (!(await validSession(request,env.STUDIO_ACCESS_PASSWORD))) {
+        if (url.pathname.startsWith("/api/")) return json({error:"unauthorized",message:"Inicia sessão para continuar."},401);
+        return new Response("Acesso não autorizado.",{status:401,headers:{"content-type":"text/plain; charset=utf-8"}});
+      }
+    }
 
     if (url.pathname === "/api/health" && request.method === "GET") {
       const checks = {
