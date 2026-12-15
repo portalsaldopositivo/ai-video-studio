@@ -1,139 +1,48 @@
 (() => {
   const $ = (s, root=document) => root.querySelector(s);
-  const state = { projects: [], currentProject: null, series: [], activeMode: null, sourceView: "home" };
-  const status = $("#notice");
-  const projectList = $("#project-list");
-  const workspace = $("#project-workspace");
-  const projectForm = $("#project-form");
-  const seriesForm = $("#series-form");
-
-  function notify(message, type="info") {
-    status.querySelector("span").textContent = message;
-    status.dataset.type = type;
-    status.hidden = false;
-  }
-  function hideNotice() { status.hidden = true; }
-  function escapeText(value) {
-    return String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-  }
-  async function api(path, options={}) {
-    const response = await fetch(path, {
-      ...options,
-      headers: { "accept":"application/json", ...(options.body ? {"content-type":"application/json"} : {}), ...(options.headers || {}) }
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.message || "Não foi possível concluir o pedido.");
-    return data;
-  }
-  function modeName(mode) { return mode === "hybrid" ? "Híbrido" : "Totalmente IA"; }
-  function renderProjectCards(target, projects, sourceView) {
-    if (!projects.length) {
-      target.innerHTML = '<div class="empty-state"><span class="empty-icon">▤</span><strong>Ainda não tens projetos neste estúdio</strong><p>Cria o primeiro projeto para começar.</p></div>';
-      return;
-    }
-    target.innerHTML = projects.map(p => '<article class="project-card"><div class="project-card-top"><span class="project-mode">' + modeName(p.mode) + '</span><span class="project-status">' + escapeText(p.status || "draft") + '</span></div><h3>' + escapeText(p.title) + '</h3><p>' + escapeText(p.description || "Sem descrição.") + '</p><button class="button button-secondary open-project" data-id="' + escapeText(p.id) + '">Abrir projeto <span>→</span></button></article>').join("");
-    target.querySelectorAll(".open-project").forEach(btn => btn.addEventListener("click", () => { state.sourceView = sourceView; openProject(btn.dataset.id); }));
-  }
-  function renderProjects() { renderProjectCards(projectList, state.projects, "home"); }
-  function renderModeProjects() {
-    renderProjectCards($("#mode-project-list"), state.projects.filter(p => p.mode === state.activeMode), "studio");
-  }
-  function showHome() {
-    state.activeMode = null;
-    $(".hero").hidden = false; $(".mode-grid").hidden = false;
-    $("#home-projects").hidden = false; $("#studio-page").hidden = true;
-    workspace.hidden = true; $("#workspace-placeholder").hidden = false;
-  }
-  function openStudio(mode) {
-    state.activeMode = mode; state.sourceView = "studio";
-    $(".hero").hidden = true; $(".mode-grid").hidden = true;
-    $("#home-projects").hidden = true; $("#workspace-placeholder").hidden = true;
-    workspace.hidden = true; $("#studio-page").hidden = false;
-    $("#studio-title").textContent = mode === "ai" ? "Estúdio totalmente IA" : "Estúdio híbrido";
-    $("#studio-eyebrow").textContent = mode === "ai" ? "CRIAÇÃO COM INTELIGÊNCIA ARTIFICIAL" : "CRIAÇÃO E EDIÇÃO HÍBRIDA";
-    $("#studio-description").textContent = mode === "ai" ? "Cria séries e vídeos a partir de ideias e livros, com personagens, cenários, episódios, diálogos, vozes e música." : "Combina os teus próprios ficheiros com ferramentas de IA: imagens, vídeos, narração, música, legendas e montagem.";
-    renderModeProjects(); $("#studio-page").scrollIntoView({behavior:"smooth",block:"start"});
-  }
-  async function loadProjects() {
-    const data = await api("/api/projects");
-    state.projects = data.projects || data.projetos || [];
-    renderProjects();
-  }
-  async function createProject(event) {
-    event.preventDefault();
-    const form = new FormData(projectForm);
-    const payload = { title: String(form.get("title") || "").trim(), description: String(form.get("description") || "").trim(), mode: String(form.get("mode") || "ai") };
-    if (!payload.title) return notify("Escreve um nome para o projeto.", "error");
-    const submit = projectForm.querySelector('button[type="submit"]');
-    submit.disabled = true; submit.textContent = "A criar…";
-    try {
-      const data = await api("/api/projects", { method:"POST", body:JSON.stringify(payload) });
-      const project = data.project;
-      projectForm.reset();
-      $("#project-dialog").close();
-      await loadProjects();
-      if (project?.id) { state.sourceView = state.activeMode ? "studio" : "home"; await openProject(project.id); }
-      notify("Projeto criado e guardado na base de dados.", "success");
-    } catch (error) { notify(error.message, "error"); }
-    finally { submit.disabled = false; submit.textContent = "Criar projeto"; }
-  }
-  async function openProject(id) {
-    try {
-      const data = await api("/api/projects/" + encodeURIComponent(id));
-      state.currentProject = data.project;
-      const p = state.currentProject;
-      $("#workspace-title").textContent = p.title;
-      $("#workspace-description").textContent = p.description || "Sem descrição.";
-      $("#workspace-mode").textContent = modeName(p.mode);
-      workspace.hidden = false;
-      $("#workspace-placeholder").hidden = true;
-      await loadSeries();
-      workspace.scrollIntoView({ behavior:"smooth", block:"start" });
-    } catch (error) { notify(error.message, "error"); }
-  }
-  async function loadSeries() {
-    if (!state.currentProject) return;
-    const data = await api("/api/series?project_id=" + encodeURIComponent(state.currentProject.id));
-    state.series = data.series || [];
-    const list = $("#series-list");
-    if (!state.series.length) {
-      list.innerHTML = '<div class="mini-empty">Ainda não existem séries neste projeto.</div>';
-      return;
-    }
-    list.innerHTML = state.series.map(s => `
-      <article class="series-card"><div><span class="project-mode">${escapeText(s.genre || "Série")}</span><h4>${escapeText(s.title)}</h4><p>${escapeText(s.description || "Sem descrição.")}</p></div><span class="series-arrow">›</span></article>`).join("");
-  }
-  async function createSeries(event) {
-    event.preventDefault();
-    if (!state.currentProject) return;
-    const form = new FormData(seriesForm);
-    const payload = { project_id:state.currentProject.id, title:String(form.get("title") || "").trim(), genre:String(form.get("genre") || "").trim(), description:String(form.get("description") || "").trim(), style:String(form.get("style") || "").trim() };
-    if (!payload.title) return notify("Escreve um nome para a série.", "error");
-    try {
-      await api("/api/series", { method:"POST", body:JSON.stringify(payload) });
-      seriesForm.reset();
-      $("#series-dialog").close();
-      await loadSeries();
-      notify("Série guardada com sucesso.", "success");
-    } catch (error) { notify(error.message, "error"); }
-  }
-  $("#new-project").addEventListener("click", () => { state.activeMode = null; $("#new-project-mode").value = "ai"; $("#project-dialog").showModal(); });
-  $("#close-project-dialog").addEventListener("click", () => $("#project-dialog").close());
-  $("#new-series").addEventListener("click", () => $("#series-dialog").showModal());
-  $("#close-series-dialog").addEventListener("click", () => $("#series-dialog").close());
-  projectForm.addEventListener("submit", createProject);
-  seriesForm.addEventListener("submit", createSeries);
-  $("#back-to-projects").addEventListener("click", () => { if (state.sourceView === "studio" && state.activeMode) openStudio(state.activeMode); else showHome(); });\n  $("#studio-back-home").addEventListener("click", showHome);\n  $("#studio-new-project").addEventListener("click", () => { $("#new-project-mode").value = state.activeMode || "ai"; $("#project-dialog").showModal(); });
-  const refreshButton = $("#refresh-projects");
-  if (refreshButton) refreshButton.addEventListener("click", async () => { try { await loadProjects(); notify("Lista de projetos atualizada.", "success"); } catch(e) { notify(e.message,"error"); } });
-  $("#dismiss-notice").addEventListener("click", hideNotice);
-  $("#mode-ai").addEventListener("click", () => { $("#new-project-mode").value = "ai"; $("#project-dialog").showModal(); });
-  $("#mode-hybrid").addEventListener("click", () => { $("#new-project-mode").value = "hybrid"; $("#project-dialog").showModal(); });
-
-  api("/api/health").then(health => {
-    const ready = health.checks?.database === "connected" && health.checks?.media_storage === "connected";
-    $("#connection-label").textContent = ready ? "Armazenamento ligado" : "Verificar ligações";
-    $("#connection-dot").classList.toggle("offline", !ready);
-  }).catch(() => { $("#connection-label").textContent = "API indisponível"; $("#connection-dot").classList.add("offline"); });
-  loadProjects().catch(error => { projectList.innerHTML = '<div class="empty-state"><strong>Não foi possível carregar os projetos</strong><p>Verifica a ligação e tenta novamente.</p></div>'; notify(error.message, "error"); });
+  const state = { projects: [], currentProject: null, series: [], currentSeries: null, characters: [], locations: [], episodes: [], activeMode: null, sourceView: "home" };
+  const status = $("#notice"), projectList = $("#project-list"), workspace = $("#project-workspace"), projectForm = $("#project-form"), seriesForm = $("#series-form");
+  const views = [".hero",".mode-grid","#home-projects","#studio-page","#workspace-placeholder","#project-workspace","#series-workspace"];
+  function notify(message,type="info"){status.querySelector("span").textContent=message;status.dataset.type=type;status.hidden=false;}
+  function hideNotice(){status.hidden=true;}
+  function escapeText(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+  async function api(path,options={}){const response=await fetch(path,{...options,headers:{"accept":"application/json",...(options.body?{"content-type":"application/json"}:{}),...(options.headers||{})}});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.message||"Não foi possível concluir o pedido.");return data;}
+  function modeName(mode){return mode==="hybrid"?"Híbrido":"Totalmente IA";}
+  function hideAll(){views.forEach(s=>{const el=$(s);if(el)el.hidden=true;});}
+  function showHome(){state.activeMode=null;hideAll();$(".hero").hidden=false;$(".mode-grid").hidden=false;$("#home-projects").hidden=false;$("#workspace-placeholder").hidden=false;window.scrollTo({top:0,behavior:"smooth"});}
+  function renderCards(target,items,source){if(!items.length){target.innerHTML='<div class="empty-state"><strong>Ainda não existem projetos nesta área</strong><p>Cria o primeiro para começar.</p></div>';return;}target.innerHTML=items.map(p=>'<article class="project-card"><div class="project-card-top"><span class="project-mode">'+modeName(p.mode)+'</span><span class="project-status">'+escapeText(p.status||"draft")+'</span></div><h3>'+escapeText(p.title)+'</h3><p>'+escapeText(p.description||"Sem descrição.")+'</p><button class="button button-secondary open-project" data-id="'+escapeText(p.id)+'">Abrir projeto →</button></article>').join("");target.querySelectorAll(".open-project").forEach(b=>b.addEventListener("click",()=>{state.sourceView=source;openProject(b.dataset.id);}));}
+  function renderProjects(){renderCards(projectList,state.projects,"home");}
+  function renderModeProjects(){renderCards($("#mode-project-list"),state.projects.filter(p=>p.mode===state.activeMode),"studio");}
+  function openStudio(mode){state.activeMode=mode;state.sourceView="studio";hideAll();$("#studio-page").hidden=false;$("#studio-title").textContent=mode==="ai"?"Estúdio totalmente IA":"Estúdio híbrido";$("#studio-eyebrow").textContent=mode==="ai"?"CRIAÇÃO COM INTELIGÊNCIA ARTIFICIAL":"CRIAÇÃO E EDIÇÃO HÍBRIDA";$("#studio-description").textContent=mode==="ai"?"Cria séries e vídeos a partir de ideias e livros, com personagens, cenários, episódios, diálogos, vozes e música.":"Combina os teus próprios ficheiros com ferramentas de IA: imagens, vídeos, narração, música, legendas e montagem.";renderModeProjects();window.scrollTo({top:0,behavior:"smooth"});}
+  async function loadProjects(){const d=await api("/api/projects");state.projects=d.projects||d.projetos||[];renderProjects();if(state.activeMode)renderModeProjects();}
+  async function openProject(id){try{const d=await api("/api/projects/"+encodeURIComponent(id));state.currentProject=d.project;const p=d.project;hideAll();workspace.hidden=false;$("#workspace-title").textContent=p.title;$("#workspace-description").textContent=p.description||"Sem descrição.";$("#workspace-mode").textContent=modeName(p.mode);await loadSeries();workspace.scrollIntoView({behavior:"smooth",block:"start"});}catch(e){notify(e.message,"error");}}
+  async function loadSeries(){if(!state.currentProject)return;const d=await api("/api/series?project_id="+encodeURIComponent(state.currentProject.id));state.series=d.series||[];const list=$("#series-list");if(!state.series.length){list.innerHTML='<div class="mini-empty">Ainda não existem séries neste projeto.</div>';return;}list.innerHTML=state.series.map(s=>'<button class="series-card series-open" data-id="'+escapeText(s.id)+'"><span><span class="project-mode">'+escapeText(s.genre||"Série")+'</span><strong>'+escapeText(s.title)+'</strong><small>'+escapeText(s.description||"Sem descrição.")+'</small></span><span class="series-arrow">›</span></button>').join("");list.querySelectorAll(".series-open").forEach(b=>b.addEventListener("click",()=>openSeries(b.dataset.id)));}
+  async function createProject(e){e.preventDefault();const f=new FormData(projectForm),payload={title:String(f.get("title")||"").trim(),description:String(f.get("description")||"").trim(),mode:String(f.get("mode")||"ai")};if(!payload.title)return notify("Escreve um nome para o projeto.","error");const btn=projectForm.querySelector('[type="submit"]');btn.disabled=true;try{const d=await api("/api/projects",{method:"POST",body:JSON.stringify(payload)});projectForm.reset();$("#project-dialog").close();await loadProjects();if(d.project?.id){state.sourceView=state.activeMode?"studio":"home";await openProject(d.project.id);}notify("Projeto criado e guardado na base de dados.","success");}catch(e){notify(e.message,"error");}finally{btn.disabled=false;}}
+  async function createSeries(e){e.preventDefault();if(!state.currentProject)return;const f=new FormData(seriesForm),payload={project_id:state.currentProject.id,title:String(f.get("title")||"").trim(),genre:String(f.get("genre")||"").trim(),description:String(f.get("description")||"").trim(),style:String(f.get("style")||"").trim()};if(!payload.title)return notify("Escreve um nome para a série.","error");try{await api("/api/series",{method:"POST",body:JSON.stringify(payload)});seriesForm.reset();$("#series-dialog").close();await loadSeries();notify("Série guardada com sucesso.","success");}catch(e){notify(e.message,"error");}}
+  async function openSeries(id){try{const d=await api("/api/series/"+encodeURIComponent(id));state.currentSeries=d.series;hideAll();$("#series-workspace").hidden=false;$("#series-workspace-title").textContent=d.series.title;$("#series-workspace-description").textContent=d.series.description||"Gere aqui as personagens, cenários e episódios desta série.";await Promise.all([loadCharacters(),loadLocations(),loadEpisodes()]);$("#series-workspace").scrollIntoView({behavior:"smooth",block:"start"});}catch(e){notify(e.message,"error");}}
+  async function loadCharacters(){const d=await api("/api/characters?series_id="+encodeURIComponent(state.currentSeries.id));state.characters=d.characters||[];$("#character-list").innerHTML=state.characters.length?state.characters.map(x=>'<article class="record-card"><strong>'+escapeText(x.name)+'</strong><p>'+escapeText(x.appearance||x.personality||"Sem descrição.")+'</p></article>').join(""):'<p class="mini-empty">Ainda não existem personagens.</p>';}
+  async function loadLocations(){const d=await api("/api/locations?series_id="+encodeURIComponent(state.currentSeries.id));state.locations=d.locations||[];$("#location-list").innerHTML=state.locations.length?state.locations.map(x=>'<article class="record-card"><strong>'+escapeText(x.name)+'</strong><p>'+escapeText(x.description||x.visual_style||"Sem descrição.")+'</p></article>').join(""):'<p class="mini-empty">Ainda não existem cenários.</p>';}
+  async function loadEpisodes(){const d=await api("/api/episodes?series_id="+encodeURIComponent(state.currentSeries.id));state.episodes=d.episodes||[];$("#episode-list").innerHTML=state.episodes.length?state.episodes.map(x=>'<article class="record-card episode-card"><span class="project-mode">EPISÓDIO '+x.episode_number+'</span><strong>'+escapeText(x.title)+'</strong><p>'+escapeText(x.synopsis||"Sem sinopse.")+'</p><small>'+escapeText(x.status||"draft")+'</small></article>').join(""):'<p class="mini-empty">Ainda não existem episódios.</p>';}
+  async function submitEntity(formId,dialogId,endpoint,makePayload,reload){const form=$(formId),f=new FormData(form);try{await api(endpoint,{method:"POST",body:JSON.stringify(makePayload(f))});form.reset();$(dialogId).close();await reload();notify("Registo guardado com sucesso.","success");}catch(e){notify(e.message,"error");}}
+  $("#new-project").addEventListener("click",()=>{state.activeMode=null;$("#new-project-mode").value="ai";$("#project-dialog").showModal();});
+  $("#studio-new-project").addEventListener("click",()=>{$("#new-project-mode").value=state.activeMode||"ai";$("#project-dialog").showModal();});
+  $("#close-project-dialog").addEventListener("click",()=>$("#project-dialog").close());
+  $("#new-series").addEventListener("click",()=>$("#series-dialog").showModal());
+  $("#close-series-dialog").addEventListener("click",()=>$("#series-dialog").close());
+  projectForm.addEventListener("submit",createProject);seriesForm.addEventListener("submit",createSeries);
+  $("#mode-ai").addEventListener("click",()=>openStudio("ai"));$("#mode-hybrid").addEventListener("click",()=>openStudio("hybrid"));
+  $("#studio-back-home").addEventListener("click",showHome);
+  $("#back-to-projects").addEventListener("click",()=>state.sourceView==="studio"&&state.activeMode?openStudio(state.activeMode):showHome());
+  $("#back-to-project-workspace").addEventListener("click",()=>openProject(state.currentProject.id));
+  $("#refresh-projects").addEventListener("click",()=>loadProjects().then(()=>notify("Lista atualizada.","success")).catch(e=>notify(e.message,"error")));
+  $("#dismiss-notice").addEventListener("click",hideNotice);
+  document.querySelectorAll("[data-close]").forEach(b=>b.addEventListener("click",()=>$("#"+b.dataset.close).close()));
+  $("#new-character").addEventListener("click",()=>$("#character-dialog").showModal());
+  $("#new-location").addEventListener("click",()=>$("#location-dialog").showModal());
+  $("#new-episode").addEventListener("click",()=>{$("#episode-form").elements.episode_number.value=String((state.episodes.at(-1)?.episode_number||0)+1);$("#episode-dialog").showModal();});
+  $("#character-form").addEventListener("submit",e=>{e.preventDefault();submitEntity("#character-form","#character-dialog","/api/characters",f=>({series_id:state.currentSeries.id,name:String(f.get("name")||"").trim(),appearance:String(f.get("appearance")||""),personality:String(f.get("personality")||""),voice_profile:{description:String(f.get("voice_profile")||"")}}),loadCharacters);});
+  $("#location-form").addEventListener("submit",e=>{e.preventDefault();submitEntity("#location-form","#location-dialog","/api/locations",f=>({series_id:state.currentSeries.id,name:String(f.get("name")||"").trim(),description:String(f.get("description")||""),visual_style:String(f.get("visual_style")||"")}),loadLocations);});
+  $("#episode-form").addEventListener("submit",e=>{e.preventDefault();submitEntity("#episode-form","#episode-dialog","/api/episodes",f=>({series_id:state.currentSeries.id,episode_number:Number(f.get("episode_number")),title:String(f.get("title")||"").trim(),synopsis:String(f.get("synopsis")||""),status:"draft"}),loadEpisodes);});
+  api("/api/health").then(h=>{const ready=h.checks?.database==="connected"&&h.checks?.media_storage==="connected";$("#connection-label").textContent=ready?"Armazenamento ligado":"Verificar ligações";$("#connection-dot").classList.toggle("offline",!ready);}).catch(()=>{$("#connection-label").textContent="API indisponível";$("#connection-dot").classList.add("offline");});
+  loadProjects().catch(e=>{projectList.innerHTML='<div class="empty-state"><strong>Não foi possível carregar os projetos</strong><p>Verifica a ligação e tenta novamente.</p></div>';notify(e.message,"error");});
 })();
