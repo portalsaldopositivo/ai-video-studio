@@ -51,7 +51,7 @@ function providers(env){
   return result;
 }
 const findOutputUrl=value=>{
-  if(typeof value==="string"&&/^https?:\\/\\//i.test(value))return value;
+  if(typeof value==="string"&&/^https?:\/\//i.test(value))return value;
   if(Array.isArray(value)){for(const item of value){const found=findOutputUrl(item);if(found)return found;}}
   if(value&&typeof value==="object"){for(const key of ["url","video_url","image_url","audio_url","download_url"]){const found=findOutputUrl(value[key]);if(found)return found;}for(const key of ["video","image","audio","output","result","data"]){const found=findOutputUrl(value[key]);if(found)return found;}}
   return null;
@@ -135,7 +135,7 @@ async function refreshProvider(env,job){
   return await env.DB.prepare("SELECT * FROM production_jobs WHERE id=?").bind(job.id).first();
 }
 
-const b64url=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/,"");
+const b64url=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
 async function signedMediaUrl(request,env,assetId){
   const secret=env.MEDIA_SIGNING_SECRET||env.STUDIO_ACCESS_PASSWORD;
   if(!secret)throw fail("Define MEDIA_SIGNING_SECRET ou STUDIO_ACCESS_PASSWORD para permitir a montagem externa.",409);
@@ -201,7 +201,7 @@ export async function handleProduction(request,env,url){
     if(!project||!episode)throw fail("Projeto ou episódio não encontrado.",404);
     const scenes=await env.DB.prepare("SELECT * FROM scenes WHERE episode_id=? ORDER BY scene_number").bind(episode.id).all();
     if(!(scenes.results||[]).length)throw fail("Este episódio ainda não tem cenas.");
-    const provider=String(body.provider||"");
+    const provider=String(body.provider||"replicate");
     const requested=Array.isArray(body.types)?body.types:["image","voice","video"];
     const types=[...new Set(requested.filter(x=>["image","voice","music","video"].includes(x)))];
     if(!types.length)throw fail("Seleciona pelo menos um tipo de produção.");
@@ -253,7 +253,7 @@ export async function handleProduction(request,env,url){
       if(assetType==="video")asset.volume=track==="video"?1:0;
       tracks.get(track).push({asset,start:Math.max(0,Number(clip.start)||0),length:Math.max(.1,Number(clip.duration)||5),fit:"contain"});
     }
-    const ordered=[...tracks.entries()].sort((a,b)=>({video:0,image:1,overlay:2,voice:3,audio:4,music:5}[a[0]]??6)-({video:0,image:1,overlay:2,voice:3,audio:4,music:5}[b[0]]??6));
+    const ordered=[...tracks.entries()].sort((a,b)=>({image:0,overlay:1,video:2,voice:3,audio:4,music:5}[a[0]]??6)-({video:0,image:1,overlay:2,voice:3,audio:4,music:5}[b[0]]??6));
     const edit={timeline:{background:"#000000",tracks:ordered.map(([name,items])=>({clips:items.map(x=>({...x, ...(name==="voice"||name==="audio"||name==="music"?{asset:{...x.asset,volume:1}}:{})}))}))},output:{format:"mp4",resolution:body.resolution==="720p"?"720":"1080",aspectRatio:body.aspect_ratio==="9:16"?"9:16":"16:9",fps:body.fps===24?24:30}};
     const submitted=await submitShotstack(env,edit),jobId=id();
     await env.DB.prepare("INSERT INTO production_jobs (id,project_id,series_id,episode_id,mode,job_type,provider,model,status,prompt,input_json,output_json,provider_job_id,result_url,progress,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
@@ -275,7 +275,7 @@ export async function handleProduction(request,env,url){
     if(mode!==project.mode)throw fail("A modalidade do trabalho não corresponde ao projeto.");
     const type=String(body.job_type||"video");
     if(!["video","image","voice","music","storyboard","assembly"].includes(type))throw fail("Tipo de produção inválido.");
-    const jobId=id(),provider=body.provider||"";
+    const jobId=id(),provider=body.provider||"replicate";
     const input=body.input&&typeof body.input==="object"?body.input:{prompt:String(body.prompt||"")};
     if(!input.prompt&&!["assembly"].includes(type))throw fail("É necessário indicar uma descrição/prompt para a produção.");
     let status="draft",providerInfo={};
@@ -298,7 +298,8 @@ export async function handleProduction(request,env,url){
     const action=jobMatch[2];
     if(request.method==="GET"&&!action){const steps=await env.DB.prepare("SELECT * FROM production_job_steps WHERE job_id=? ORDER BY rowid").bind(job.id).all();return json({job,steps:steps.results||[]});}
     if(request.method==="POST"&&action==="refresh"){const updated=job.provider==="shotstack"?await refreshShotstack(env,job):await refreshProvider(env,job);return json({job:updated});}
-    if(request.method==="POST"&&action==="resume"){\n      if(job.provider==="shotstack"){const updated=await refreshShotstack(env,job);return json({job:updated,message:"Estado da exportação verificado."});}
+    if(request.method==="POST"&&action==="resume"){
+      if(job.provider==="shotstack"){const updated=await refreshShotstack(env,job);return json({job:updated,message:"Estado da exportação verificado."});}
       if(job.status==="completed")throw fail("Este trabalho já foi concluído.");
       if(job.status==="cancelled")throw fail("Este trabalho foi cancelado. Cria um novo pedido se quiseres voltar a produzir.");
       if(job.status==="processing"||job.status==="queued"||job.status==="starting")return json({job,message:"O trabalho já está em execução."});
