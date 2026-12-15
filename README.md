@@ -1,51 +1,65 @@
 # AI Video Studio
 
-Aplicação independente para gerir projetos audiovisuais em duas modalidades, com persistência em Cloudflare D1 e R2.
+Estúdio audiovisual independente com duas áreas separadas: **Totalmente IA** e **Híbrido**. Projetos, séries, personagens, cenários, episódios, cenas, ficheiros e progresso são guardados no Cloudflare D1/R2.
 
-## Modalidades
-- **Totalmente IA:** projetos, séries, personagens, cenários, episódios, cenas, guiões, prompts e pedidos de geração.
-- **Híbrido:** Biblioteca de Mídia, associação de ativos e linha temporal persistente com faixas de vídeo, áudio, voz e sobreposição.
+## O que está implementado
 
-## Infraestrutura
+- Projetos IA e híbridos em áreas internas separadas.
+- Gestão de séries, personagens, cenários, episódios e cenas, incluindo edição, eliminação recuperável, reposição e associações.
+- Biblioteca privada de imagens, vídeos e áudio, com upload, substituição, reutilização e lixeira.
+- Centro de produção com fila persistente, checkpoints, importação de texto e retoma de tarefas.
+- Pedidos de vídeo para Replicate e fal.ai; adaptadores configuráveis para imagem, voz e música, conforme os modelos e formatos de entrada suportados por cada fornecedor.
+- Produção em lote por episódio: cria tarefas para cada cena com contexto de personagens, cenários, diálogos e orientação visual.
+- Linha temporal híbrida persistente e exportação MP4 através do Shotstack.
+- URLs temporários assinados para o serviço externo de renderização; os ficheiros finais podem ser copiados para o R2.
+
+## Infraestrutura existente
+
 - Worker: `src/index.js`
 - API de produção: `src/production.js`
 - Interface: `public/`
 - D1 binding: `DB`
 - R2 binding: `MEDIA_BUCKET`
-- Assets binding: `ASSETS`
+- Static assets binding: `ASSETS`
 
-## Endpoints principais
-- `GET /api/health`
-- `GET/POST /api/production/jobs`
-- `GET /api/production/jobs/:id`
-- `POST /api/production/jobs/:id/refresh|resume|cancel`
-- `GET /api/production/providers`
-- `GET/POST /api/production/imports`
-- `GET/POST /api/production/checkpoints`
-- `GET/POST /api/production/timelines` (apenas projetos híbridos)
-- `POST /api/media/upload` e restantes rotas da Biblioteca de Mídia
+O ficheiro `wrangler.toml` mantém o D1 `ai-video-studio-db` e o bucket `ai-video-studio-assets` já existentes. Não recriar nem substituir esses recursos.
 
-## Configuração de fornecedores de vídeo
-As credenciais devem ser guardadas nos Secrets da Cloudflare, nunca no código ou D1:
-- `REPLICATE_API_TOKEN` (secret)
-- `REPLICATE_VIDEO_MODEL` (variable no formato `owner/model`)
-- `FAL_KEY` (secret)
-- `FAL_VIDEO_MODEL` (variable com o identificador do modelo fal.ai)
+## Secrets e Variables necessários
 
-O estúdio mostra quais os fornecedores configurados. Sem credenciais e modelo, os pedidos ficam guardados como pendentes de fornecedor. O suporte de parâmetros de cada modelo pode variar; confirma a documentação do modelo escolhido antes de usar em produção.
+Adicionar no ambiente **Production** do Worker Cloudflare, nunca no código:
 
-## Limites funcionais que devem ficar claros
-- A API já cria e acompanha pedidos de vídeo para Replicate e fal.ai; a compatibilidade final depende do modelo configurado e dos parâmetros que esse modelo aceita.
-- Os tipos imagem, voz, música e storyboard podem ser registados na fila, mas ainda não têm adaptadores de geração dedicados.
-- A linha temporal híbrida guarda a ordem, faixa, início e duração dos clips. Ainda não renderiza, mistura, aplica transições nem exporta MP4.
-- Importação de texto suporta TXT/Markdown e texto colado. PDF, DOCX e EPUB podem ser guardados como media, mas precisam de extração de texto antes de serem usados como argumento.
-- Os checkpoints guardam o contexto e as referências para retoma; não conseguem retomar uma tarefa externa que o fornecedor não disponibilize para consulta.
+| Nome | Tipo | Para quê |
+|---|---|---|
+| `STUDIO_ACCESS_PASSWORD` | Secret | Palavra-passe do estúdio (se já existe, manter) |
+| `REPLICATE_API_TOKEN` | Secret | Acesso ao Replicate |
+| `REPLICATE_VIDEO_MODEL` | Variable | Modelo de vídeo Replicate, formato `owner/model` |
+| `REPLICATE_IMAGE_MODEL` | Variable | Modelo de imagem Replicate, formato `owner/model` |
+| `REPLICATE_VOICE_MODEL` | Variable | Modelo de voz/áudio Replicate, formato `owner/model` |
+| `REPLICATE_MUSIC_MODEL` | Variable | Modelo de música Replicate, formato `owner/model` |
+| `FAL_KEY` | Secret | Acesso ao fal.ai |
+| `FAL_VIDEO_MODEL` | Variable | Identificador do modelo de vídeo fal.ai |
+| `FAL_IMAGE_MODEL` | Variable | Identificador do modelo de imagem fal.ai |
+| `FAL_VOICE_MODEL` | Variable | Identificador do modelo de voz fal.ai |
+| `FAL_MUSIC_MODEL` | Variable | Identificador do modelo de música fal.ai |
+| `SHOTSTACK_API_KEY` | Secret | Renderização e exportação MP4 |
+| `SHOTSTACK_ENV` | Variable | `stage` para testes ou `v1` para produção |
+| `MEDIA_SIGNING_SECRET` | Secret opcional | Chave dedicada para assinar URLs temporários; se omitida, usa a palavra-passe do estúdio |
 
-## Segurança e preservação
-- Rotas de API protegidas por sessão.
-- Credenciais externas apenas em Secrets/Variables.
-- Não executar reset destrutivo nem recriar a base de dados existente.
-- Manter o D1 atual e o bucket R2 atuais.
+Os modelos são independentes: não basta adicionar apenas a chave do fornecedor; cada tipo de geração precisa de um identificador de modelo compatível. Os parâmetros aceites variam por modelo. Configurar primeiro os modelos que se pretende utilizar e validar os respetivos formatos.
 
-## Deploy
-O repositório está ligado ao Worker Cloudflare. Após a atualização do branch `main`, confirmar no painel que o deploy terminou e que D1 (`DB`) e R2 (`MEDIA_BUCKET`) estão ligados no ambiente **Production**. Validar `/api/health` antes de testar uploads e geração.
+## Testes depois do deploy
+
+1. Abrir `/api/health` e confirmar D1, R2 e Assets ligados.
+2. Entrar no estúdio e criar um projeto de teste IA e outro híbrido.
+3. Criar uma série, personagens, cenários, episódio e cenas; testar edição, lixeira e reposição.
+4. Na produção em lote, iniciar tarefas de imagem/voz/música/vídeo para as cenas.
+5. No projeto híbrido, carregar media, criar uma montagem e exportar MP4 com Shotstack.
+6. Atualizar os trabalhos e confirmar que os resultados ficam na Biblioteca de Mídia.
+
+## Limites operacionais
+
+- Sem as credenciais e modelos externos, as tarefas ficam guardadas como pendentes de fornecedor; não há geração real.
+- O custo, limites, direitos de utilização e disponibilidade dependem dos fornecedores externos e dos modelos escolhidos.
+- Importação automática de texto aceita TXT/Markdown e texto colado. PDF, DOCX e EPUB precisam de extração de texto antes de serem usados como argumento.
+- A exportação MP4 exige Shotstack e URLs assinados acessíveis ao serviço externo.
+- A conclusão do deploy e a ligação dos bindings no painel Cloudflare devem ser verificadas no ambiente Production após cada publicação.
