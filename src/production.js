@@ -92,7 +92,7 @@ async function saveGeneratedAsset(env,job,resultUrl){
   try{
     await env.DB.prepare("INSERT INTO media_files (id,project_id,owner_type,owner_id,asset_type,file_name,storage_key,content_type,file_size,metadata) VALUES (?,?,?,?,?,?,?,?,?,?)")
       .bind(assetId,job.project_id,ownerType,ownerId,job.job_type==="video"?"video":job.job_type==="image"?"image":"audio","gerado-"+job.job_type+"-"+assetId.slice(0,8)+ext,key,contentType,bytes.byteLength,JSON.stringify({generated:true,job_id:job.id,provider:job.provider})).run();
-    await env.DB.prepare("INSERT OR IGNORE INTO media_attachments (id,media_id,owner_type,owner_id) VALUES (?,?,?,?,?)").bind(id(),assetId,ownerType,ownerId).run();
+    await env.DB.prepare("INSERT OR IGNORE INTO media_attachments (id,media_id,owner_type,owner_id) VALUES (?,?,?,?)").bind(id(),assetId,ownerType,ownerId).run();
     await env.DB.prepare("UPDATE production_jobs SET asset_id=?,result_content_type=?,updated_at=? WHERE id=?").bind(assetId,contentType,stamp(),job.id).run();
   }catch(error){await env.MEDIA_BUCKET.delete(key);throw error;}
   return assetId;
