@@ -71,6 +71,30 @@ async function startProvider(env,provider,input,type="video"){
   }
   throw fail("Escolhe Replicate ou fal.ai como fornecedor.");
 }
+async function saveGeneratedAsset(env,job,resultUrl){
+  if(!env.MEDIA_BUCKET||!resultUrl||job.asset_id)return job.asset_id||null;
+  const response=await fetch(resultUrl);
+  if(!response.ok)throw fail("A geração terminou, mas não foi possível descarregar o ficheiro final.",502);
+  const contentType=(response.headers.get("content-type")||"application/octet-stream").split(";")[0].toLowerCase();
+  const allowed=job.job_type==="video"?contentType.startsWith("video/"):job.job_type==="image"?contentType.startsWith("image/"):contentType.startsWith("audio/");
+  if(!allowed)throw fail("O fornecedor devolveu um formato inesperado para "+job.job_type+".",502);
+  const length=Number(response.headers.get("content-length")||0);
+  if(length>25*1024*1024)throw fail("O resultado excede o limite de armazenamento automático de 25 MB.",413);
+  const bytes=await response.arrayBuffer();
+  if(bytes.byteLength>25*1024*1024)throw fail("O resultado excede o limite de armazenamento automático de 25 MB.",413);
+  const ext=contentType.includes("mp4")?".mp4":contentType.includes("webm")?".webm":contentType.includes("png")?".png":contentType.includes("jpeg")?".jpg":contentType.includes("wav")?".wav":contentType.includes("mpeg")?".mp3":contentType.includes("ogg")?".ogg":contentType.includes("gif")?".gif":".bin";
+  const assetId=id(),key="media/"+job.project_id+"/"+assetId;
+  await env.MEDIA_BUCKET.put(key,bytes,{httpMetadata:{contentType,cacheControl:"private, no-store"}});
+  const ownerType=job.scene_id?"scene":job.episode_id?"episode":"project";
+  const ownerId=job.scene_id||job.episode_id||job.project_id;
+  try{
+    await env.DB.prepare("INSERT INTO media_files (id,project_id,owner_type,owner_id,asset_type,file_name,storage_key,content_type,file_size,metadata) VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .bind(assetId,job.project_id,ownerType,ownerId,job.job_type,"gerado-"+job.job_type+"-"+assetId.slice(0,8)+ext,key,contentType,bytes.byteLength,JSON.stringify({generated:true,job_id:job.id,provider:job.provider})).run();
+    await env.DB.prepare("INSERT OR IGNORE INTO media_attachments (id,media_id,owner_type,owner_id) VALUES (?,?,?,?,?)").bind(id(),assetId,ownerType,ownerId).run();
+    await env.DB.prepare("UPDATE production_jobs SET asset_id=?,result_content_type=?,updated_at=? WHERE id=?").bind(assetId,contentType,stamp(),job.id).run();
+  }catch(error){await env.MEDIA_BUCKET.delete(key);throw error;}
+  return assetId;
+}
 async function refreshProvider(env,job){
   if(!job.provider_job_id)return job;
   let response,data;
@@ -101,6 +125,8 @@ async function refreshProvider(env,job){
     await env.DB.prepare("UPDATE production_jobs SET status=?,progress=?,result_url=COALESCE(?,result_url),output_json=?,error_message=?,updated_at=?,completed_at=? WHERE id=?")
       .bind(status,status==="completed"?100:status==="processing"?50:job.progress,result,JSON.stringify(data),data.error||null,stamp(),status==="completed"?stamp():null,job.id).run();
   }
+  let fresh=await env.DB.prepare("SELECT * FROM production_jobs WHERE id=?").bind(job.id).first();
+  if(fresh?.status==="completed"&&fresh.result_url&&!fresh.asset_id&&env.MEDIA_BUCKET){try{await saveGeneratedAsset(env,fresh,fresh.result_url);}catch(error){await env.DB.prepare("UPDATE production_jobs SET error_message=?,updated_at=? WHERE id=?").bind("Resultado externo concluído; falhou a cópia para a Biblioteca de Mídia: "+error.message,stamp(),job.id).run();}}
   return await env.DB.prepare("SELECT * FROM production_jobs WHERE id=?").bind(job.id).first();
 }
 export async function handleProduction(request,env,url){
@@ -112,9 +138,9 @@ export async function handleProduction(request,env,url){
     const body=await request.json().catch(()=>({}));
     if(!body.project_id||!body.episode_id)throw fail("Indica o projeto e o episódio.");
     const project=await env.DB.prepare("SELECT id,mode FROM projects WHERE id=?").bind(body.project_id).first();
-    const episode=await env.DB.prepare("SELECT e.id,e.title,e.synopsis,e.series_id,s.project_id,s.title AS series_title,s.genre,s.style,s.bible FROM episodes e JOIN series s ON s.id=e.series_id WHERE e.id=? AND s.project_id=? AND e.deleted_at IS NULL").bind(body.episode_id,body.project_id).first();
+    const episode=await env.DB.prepare("SELECT e.id,e.title,e.synopsis,e.series_id,s.project_id,s.title AS series_title,s.genre,s.style,s.bible FROM episodes e JOIN series s ON s.id=e.series_id WHERE e.id=? AND s.project_id=? ").bind(body.episode_id,body.project_id).first();
     if(!project||!episode)throw fail("Projeto ou episódio não encontrado.",404);
-    const scenes=await env.DB.prepare("SELECT * FROM scenes WHERE episode_id=? AND deleted_at IS NULL ORDER BY scene_number").bind(episode.id).all();
+    const scenes=await env.DB.prepare("SELECT * FROM scenes WHERE episode_id=? ORDER BY scene_number").bind(episode.id).all();
     if(!(scenes.results||[]).length)throw fail("Este episódio ainda não tem cenas.");
     const provider=String(body.provider||"");
     const requested=Array.isArray(body.types)?body.types:["image","voice","video"];
