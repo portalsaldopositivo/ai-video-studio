@@ -172,6 +172,94 @@ const handleProjects = async (request, env, url) => {
   return json({ error: "method_not_allowed" }, 405);
 };
 
+
+const ENTITY_CONFIG = {
+  series: { table: "series", parent: "project_id", required: ["project_id", "title"], fields: ["project_id", "title", "description", "genre", "style", "bible"], json: ["bible"], timestamps: true },
+  characters: { table: "characters", parent: "series_id", required: ["series_id", "name"], fields: ["series_id", "name", "personality", "appearance", "voice_profile", "reference_assets"], json: ["voice_profile", "reference_assets"], timestamps: true },
+  locations: { table: "locations", parent: "series_id", required: ["series_id", "name"], fields: ["series_id", "name", "description", "visual_style", "reference_assets"], json: ["reference_assets"], timestamps: false },
+  episodes: { table: "episodes", parent: "series_id", required: ["series_id", "title", "episode_number"], fields: ["series_id", "title", "episode_number", "synopsis", "status"], integer: ["episode_number"], timestamps: true },
+  scenes: { table: "scenes", parent: "episode_id", required: ["episode_id", "scene_number"], fields: ["episode_id", "scene_number", "title", "description", "dialogue", "visual_prompt", "audio_config", "status"], integer: ["scene_number"], json: ["dialogue", "audio_config"], timestamps: true },
+  assets: { table: "assets", parent: "project_id", required: ["project_id", "owner_type", "owner_id", "asset_type", "storage_key"], fields: ["project_id", "owner_type", "owner_id", "asset_type", "file_name", "storage_key", "metadata"], json: ["metadata"], timestamps: false },
+  production_checkpoints: { table: "production_checkpoints", parent: "project_id", required: ["project_id", "stage"], fields: ["project_id", "episode_id", "scene_id", "stage", "status", "progress", "state_data", "last_error"], integer: ["progress"], json: ["state_data"], timestamps: false },
+  project_versions: { table: "project_versions", parent: "project_id", required: ["project_id", "version_number", "snapshot"], fields: ["project_id", "version_number", "snapshot"], integer: ["version_number"], json: ["snapshot"], timestamps: false },
+};
+
+const encodeEntityValue = (value, field, config) => {
+  if ((config.json || []).includes(field)) {
+    if (typeof value === "string") {
+      try { JSON.parse(value); } catch { throw Object.assign(new Error("O campo " + field + " deve conter JSON válido."), { status: 400 }); }
+      return value;
+    }
+    try { return JSON.stringify(value); } catch { throw Object.assign(new Error("O campo " + field + " não contém JSON válido."), { status: 400 }); }
+  }
+  if ((config.integer || []).includes(field)) {
+    if (!Number.isInteger(value)) throw Object.assign(new Error("O campo " + field + " deve ser um número inteiro."), { status: 400 });
+    if (field === "progress" && (value < 0 || value > 100)) throw Object.assign(new Error("O progresso deve estar entre 0 e 100."), { status: 400 });
+    return value;
+  }
+  return cleanText(value, field, field === "snapshot" ? 60000 : 20000, config.required.includes(field));
+};
+
+const handleEntity = async (request, env, url, entityName) => {
+  requireDatabase(env);
+  const config = ENTITY_CONFIG[entityName];
+  const parts = url.pathname.split("/").filter(Boolean);
+  const id = parts[2];
+
+  if (!id && request.method === "GET") {
+    const parentId = url.searchParams.get(config.parent);
+    if (!parentId) throw Object.assign(new Error("Indica o parâmetro " + config.parent + " para consultar estes registos."), { status: 400 });
+    const result = await env.DB.prepare("SELECT * FROM " + config.table + " WHERE " + config.parent + " = ? ORDER BY created_at ASC").bind(parentId).all();
+    return json({ [entityName]: result.results || [] });
+  }
+
+  if (!id && request.method === "POST") {
+    const body = await readJson(request);
+    for (const field of config.required) {
+      if (body[field] === undefined || body[field] === null || body[field] === "") throw Object.assign(new Error("O campo " + field + " é obrigatório."), { status: 400 });
+    }
+    const data = {};
+    for (const field of config.fields) if (Object.hasOwn(body, field)) data[field] = encodeEntityValue(body[field], field, config);
+    const recordId = crypto.randomUUID();
+    const fields = ["id"].concat(Object.keys(data));
+    const values = [recordId].concat(Object.values(data));
+    const placeholders = fields.map(() => "?").join(", ");
+    await env.DB.prepare("INSERT INTO " + config.table + " (" + fields.join(", ") + ") VALUES (" + placeholders + ")").bind(...values).run();
+    const record = await env.DB.prepare("SELECT * FROM " + config.table + " WHERE id = ?").bind(recordId).first();
+    return json({ [entityName]: record }, 201);
+  }
+
+  if (!id || parts.length !== 3) return json({ error: "not_found", message: "Endpoint não encontrado." }, 404);
+
+  if (request.method === "GET") {
+    const record = await env.DB.prepare("SELECT * FROM " + config.table + " WHERE id = ?").bind(id).first();
+    if (!record) return json({ error: "not_found", message: "Registo não encontrado." }, 404);
+    return json({ [entityName]: record });
+  }
+
+  if (request.method === "PATCH") {
+    const body = await readJson(request);
+    const updates = [];
+    const values = [];
+    for (const field of config.fields) {
+      if (field === config.parent) continue;
+      if (Object.hasOwn(body, field)) {
+        updates.push(field + " = ?");
+        values.push(encodeEntityValue(body[field], field, config));
+      }
+    }
+    if (!updates.length) throw Object.assign(new Error("Não foram enviados campos editáveis para atualizar."), { status: 400 });
+    if (config.timestamps) updates.push("updated_at = CURRENT_TIMESTAMP");
+    values.push(id);
+    const result = await env.DB.prepare("UPDATE " + config.table + " SET " + updates.join(", ") + " WHERE id = ?").bind(...values).run();
+    if (!result.meta?.changes) return json({ error: "not_found", message: "Registo não encontrado." }, 404);
+    const record = await env.DB.prepare("SELECT * FROM " + config.table + " WHERE id = ?").bind(id).first();
+    return json({ [entityName]: record });
+  }
+
+  return json({ error: "method_not_allowed", message: "Aceita GET, POST e PATCH. A eliminação está desativada nesta fase para proteger os dados." }, 405);
+};
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -230,6 +318,8 @@ export default {
         if (url.pathname === "/api/projects" || url.pathname.startsWith("/api/projects/")) {
           return await handleProjects(request, env, url);
         }
+        const entityMatch = url.pathname.match(/^\/api\/(series|characters|locations|episodes|scenes|assets|production_checkpoints|project_versions)(?:\/[^/]+)?$/);
+        if (entityMatch) return await handleEntity(request, env, url, entityMatch[1]);
         return json({ error: "not_found", message: "Endpoint não encontrado." }, 404);
       } catch (error) {
         const status = error.status || 500;
