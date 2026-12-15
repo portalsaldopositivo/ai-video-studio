@@ -243,7 +243,8 @@
   $("#timeline-add-clip").addEventListener("click",addTimelineClip);
   $("#timeline-save").addEventListener("click",saveTimeline);
   $("#timeline-new").addEventListener("click",()=>{timelineState={id:null,title:"",clips:[]};$("#timeline-title").value="";renderTimeline();});
-\n  $("#production-job-form").addEventListener("submit",submitProductionJob);
+
+  $("#production-job-form").addEventListener("submit",submitProductionJob);
   $("#refresh-production").addEventListener("click",()=>loadProduction().then(()=>notify("Centro de produção atualizado.","success")).catch(e=>notify(e.message,"error")));
   $("#save-production-import").addEventListener("click",saveProductionImport);
   $("#save-production-checkpoint").addEventListener("click",saveProductionCheckpoint);
