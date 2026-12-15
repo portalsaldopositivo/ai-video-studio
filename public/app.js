@@ -27,7 +27,7 @@
   }
   document.body.classList.add("authenticated");
   const $ = (s, root=document) => root.querySelector(s);
-  const state = { projects: [], currentProject: null, series: [], currentSeries: null, characters: [], locations: [], episodes: [], scenes: [], currentEpisode: null, episodeCharacters: [], creatingEpisodeCharacter: false, activeMode: null, sourceView: "home" };
+  const state = { projects: [], currentProject: null, series: [], currentSeries: null, characters: [], locations: [], episodes: [], scenes: [], currentEpisode: null, episodeCharacters: [], creatingEpisodeCharacter: false, activeMode: null, sourceView: "home", mediaItems: [], mediaFilter: "all", mediaTrash: false };
   const status = $("#notice"), projectList = $("#project-list"), workspace = $("#project-workspace"), projectForm = $("#project-form"), seriesForm = $("#series-form");
   const views = [".hero",".mode-grid","#home-projects","#studio-page","#workspace-placeholder","#project-workspace","#series-workspace","#episode-workspace"];
   function notify(message,type="info"){status.querySelector("span").textContent=message;status.dataset.type=type;status.hidden=false;}
@@ -50,7 +50,64 @@
   async function loadSeries(){if(!state.currentProject)return;const d=await api("/api/series?project_id="+encodeURIComponent(state.currentProject.id));state.series=d.series||[];const list=$("#series-list");if(!state.series.length){list.innerHTML='<div class="mini-empty">Ainda não existem séries neste projeto.</div>';return;}list.innerHTML=state.series.map(s=>'<button class="series-card series-open" data-id="'+escapeText(s.id)+'"><span><span class="project-mode">'+escapeText(s.genre||"Série")+'</span><strong>'+escapeText(s.title)+'</strong><small>'+escapeText(s.description||"Sem descrição.")+'</small></span><span class="series-arrow">›</span></button>').join("");list.querySelectorAll(".series-open").forEach(b=>b.addEventListener("click",()=>openSeries(b.dataset.id)));}
   async function createProject(e){e.preventDefault();const f=new FormData(projectForm),payload={title:String(f.get("title")||"").trim(),description:String(f.get("description")||"").trim(),mode:String(f.get("mode")||"ai")};if(!payload.title)return notify("Escreve um nome para o projeto.","error");const btn=projectForm.querySelector('[type="submit"]');btn.disabled=true;try{const d=await api("/api/projects",{method:"POST",body:JSON.stringify(payload)});projectForm.reset();$("#project-dialog").close();await loadProjects();if(d.project?.id){state.sourceView=state.activeMode?"studio":"home";await openProject(d.project.id);}notify("Projeto criado e guardado na base de dados.","success");}catch(e){notify(e.message,"error");}finally{btn.disabled=false;}}
   async function createSeries(e){e.preventDefault();if(!state.currentProject)return;const f=new FormData(seriesForm),payload={project_id:state.currentProject.id,title:String(f.get("title")||"").trim(),genre:String(f.get("genre")||"").trim(),description:String(f.get("description")||"").trim(),style:String(f.get("style")||"").trim()};if(!payload.title)return notify("Escreve um nome para a série.","error");try{await api("/api/series",{method:"POST",body:JSON.stringify(payload)});seriesForm.reset();$("#series-dialog").close();await loadSeries();notify("Série guardada com sucesso.","success");}catch(e){notify(e.message,"error");}}
-  async function openSeries(id){try{const d=await api("/api/series/"+encodeURIComponent(id));state.currentSeries=d.series;hideAll();$("#series-workspace").hidden=false;$("#series-workspace-title").textContent=d.series.title;$("#series-workspace-description").textContent=d.series.description||"Gere aqui as personagens, cenários e episódios desta série.";await Promise.all([loadCharacters(),loadLocations(),loadEpisodes()]);$("#series-workspace").scrollIntoView({behavior:"smooth",block:"start"});}catch(e){notify(e.message,"error");}}
+  async function openSeries(id){try{const d=await api("/api/series/"+encodeURIComponent(id));state.currentSeries=d.series;hideAll();$("#series-workspace").hidden=false;$("#series-workspace-title").textContent=d.series.title;$("#series-workspace-description").textContent=d.series.description||"Gere aqui as personagens, cenários e episódios desta série.";await Promise.all([loadCharacters(),loadLocations(),loadEpisodes()]);await loadMedia();$("#series-workspace").scrollIntoView({behavior:"smooth",block:"start"});}catch(e){notify(e.message,"error");}}
+
+  function mediaOwnerOptions(){
+    const type=$("#media-owner-type").value, select=$("#media-owner-id");
+    let items=[];
+    if(type==="project")items=[{id:state.currentProject.id,name:state.currentProject.title}];
+    if(type==="series")items=[{id:state.currentSeries.id,name:state.currentSeries.title}];
+    if(type==="character")items=state.characters.map(x=>({id:x.id,name:x.name}));
+    if(type==="location")items=state.locations.map(x=>({id:x.id,name:x.name}));
+    if(type==="episode")items=state.episodes.map(x=>({id:x.id,name:"E"+x.episode_number+" — "+x.title}));
+    if(type==="scene")items=state.mediaScenes||[];
+    select.innerHTML=items.map(x=>'<option value="'+escapeText(x.id)+'">'+escapeText(x.name)+'</option>').join("")||'<option value="">Não existem destinos disponíveis</option>';
+  }
+  async function loadMedia(){
+    if(!state.currentProject||!state.currentSeries)return;
+    const owner=$("#media-owner-type");if(!owner.dataset.ready){owner.dataset.ready="1";owner.addEventListener("change",mediaOwnerOptions);}
+    const scenes=await Promise.all(state.episodes.map(async ep=>{const d=await api("/api/scenes?episode_id="+encodeURIComponent(ep.id));return (d.scenes||[]).map(x=>({id:x.id,name:"E"+ep.episode_number+" · Cena "+x.scene_number+" — "+(x.title||"Sem título")}));}));
+    state.mediaScenes=scenes.flat();mediaOwnerOptions();
+    const d=await api("/api/media?project_id="+encodeURIComponent(state.currentProject.id));
+    state.mediaItems=d.media||[];state.mediaTrash=false;renderMedia();
+  }
+  function mediaCard(item,trash=false){
+    const url="/api/media/"+encodeURIComponent(item.id)+"/file",kind=item.asset_type;
+    let preview=kind==="image"?'<img loading="lazy" src="'+url+'" alt="'+escapeText(item.file_name)+'">':kind==="video"?'<video controls preload="metadata" src="'+url+'"></video>': '<div class="audio-preview">♫<audio controls preload="metadata" src="'+url+'"></audio></div>';
+    const size=(item.file_size/1024/1024).toFixed(2)+" MB";
+    const ownerLabel=({project:"Projeto",series:"Série",character:"Personagem",location:"Cenário",episode:"Episódio",scene:"Cena"})[item.owner_type]||item.owner_type;
+    const actions=trash?'<button class="text-button restore-media" data-id="'+item.id+'">Restaurar</button>':'<button class="text-button replace-media" data-id="'+item.id+'">Substituir</button> <button class="text-button delete-media" data-id="'+item.id+'">Apagar</button>';
+    return '<article class="media-card"><div class="media-preview">'+preview+'</div><div class="media-card-body"><strong title="'+escapeText(item.file_name)+'">'+escapeText(item.file_name)+'</strong><small>'+kind.toUpperCase()+' · '+size+'</small><small>'+ownerLabel+'</small><div class="media-card-actions">'+actions+'</div></div></article>';
+  }
+  function renderMedia(){
+    const list=$("#media-list"),items=state.mediaItems.filter(x=>state.mediaFilter==="all"||x.asset_type===state.mediaFilter);
+    list.innerHTML=items.length?items.map(x=>mediaCard(x,state.mediaTrash)).join(""):'<p class="mini-empty">'+(state.mediaTrash?"A Lixeira de mídia está vazia.":"Ainda não existem ficheiros nesta biblioteca.")+'</p>';
+    list.querySelectorAll(".delete-media").forEach(b=>b.addEventListener("click",async()=>{if(!confirm("Enviar este ficheiro para a Lixeira? Poderás restaurá-lo."))return;try{await api("/api/media/"+encodeURIComponent(b.dataset.id),{method:"DELETE"});await loadMedia();notify("Ficheiro enviado para a Lixeira.","success");}catch(e){notify(e.message,"error");}}));
+    list.querySelectorAll(".restore-media").forEach(b=>b.addEventListener("click",async()=>{try{await api("/api/media/"+encodeURIComponent(b.dataset.id)+"/restore",{method:"POST"});await loadMedia();notify("Ficheiro restaurado.","success");}catch(e){notify(e.message,"error");}}));
+    list.querySelectorAll(".replace-media").forEach(b=>b.addEventListener("click",()=>{const input=document.createElement("input");input.type="file";input.accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime,audio/mpeg,audio/mp4,audio/wav,audio/x-wav,audio/ogg,audio/webm";input.onchange=async()=>{const file=input.files?.[0];if(!file)return;const form=new FormData();form.append("file",file);try{const r=await fetch("/api/media/"+encodeURIComponent(b.dataset.id)+"/replace",{method:"POST",body:form});const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.message||"Não foi possível substituir.");await loadMedia();notify("Ficheiro substituído.","success");}catch(e){notify(e.message,"error");}};input.click();}));
+  }
+  async function refreshMediaView(){
+    if(state.mediaTrash){const d=await api("/api/media/trash?project_id="+encodeURIComponent(state.currentProject.id));state.mediaItems=d.media||[];}
+    else{const d=await api("/api/media?project_id="+encodeURIComponent(state.currentProject.id));state.mediaItems=d.media||[];}
+    renderMedia();
+  }
+  async function uploadMedia(){
+    const files=[...$("#media-files").files];if(!files.length)return notify("Escolhe pelo menos um ficheiro.","error");
+    const type=$("#media-owner-type").value,ownerId=$("#media-owner-id").value;
+    if(!ownerId)return notify("Escolhe o destino do ficheiro.","error");
+    const button=$("#upload-media");button.disabled=true;
+    try{
+      for(let i=0;i<files.length;i++){
+        const file=files[i];if(file.size>25*1024*1024)throw new Error(file.name+" ultrapassa o limite de 25 MB.");
+        const form=new FormData();form.append("file",file);form.append("project_id",state.currentProject.id);form.append("owner_type",type);form.append("owner_id",ownerId);
+        const response=await fetch("/api/media/upload",{method:"POST",body:form});const data=await response.json().catch(()=>({}));
+        if(!response.ok)throw new Error(data.message||"Falha ao enviar "+file.name+".");
+      }
+      $("#media-files").value="";await loadMedia();notify(files.length+" ficheiro(s) enviado(s) para a Biblioteca de Mídia.","success");
+    }catch(e){await loadMedia().catch(()=>{});notify(e.message,"error");}
+    finally{button.disabled=false;}
+  }
+
   async function loadCharacters(){const d=await api("/api/characters?series_id="+encodeURIComponent(state.currentSeries.id));state.characters=d.characters||[];$("#character-list").innerHTML=state.characters.length?state.characters.map(x=>'<article class="record-card"><div class="record-card-heading"><strong>'+escapeText(x.name)+'</strong><span><button type="button" class="text-button edit-character" data-id="'+escapeText(x.id)+'">Editar</button> <button type="button" class="text-button delete-character" data-id="'+escapeText(x.id)+'">Apagar</button></span></div><p>'+escapeText(x.appearance||x.personality||"Sem descrição.")+'</p><small>'+escapeText(parseJsonField(x.reference_assets,[]).length)+' referência(s) visual(is)</small></article>').join(""):'<p class="mini-empty">Ainda não existem personagens.</p>';$("#character-list").querySelectorAll(".delete-character").forEach(b=>b.addEventListener("click",()=>deleteRecoverable("characters",b.dataset.id,"esta personagem")));$("#character-list").querySelectorAll(".edit-character").forEach(b=>b.addEventListener("click",()=>editCharacter(b.dataset.id)));}
   function editCharacter(id){const x=state.characters.find(item=>item.id===id);if(!x)return;const f=$("#character-form");f.dataset.editId=id;f.elements.name.value=x.name||"";f.elements.appearance.value=x.appearance||"";f.elements.personality.value=x.personality||"";const voice=parseJsonField(x.voice_profile,{});f.elements.voice_profile.value=voice.description||"";f.elements.reference_assets.value=parseJsonField(x.reference_assets,[]).join("\n");$("#character-dialog h2").textContent="Editar personagem";f.querySelector('[type="submit"]').textContent="Guardar alterações";$("#character-dialog").showModal();}
   async function loadLocations(){const d=await api("/api/locations?series_id="+encodeURIComponent(state.currentSeries.id));state.locations=d.locations||[];$("#location-list").innerHTML=state.locations.length?state.locations.map(x=>'<article class="record-card"><div class="record-card-heading"><strong>'+escapeText(x.name)+'</strong><span><button type="button" class="text-button edit-location" data-id="'+escapeText(x.id)+'">Editar</button> <button type="button" class="text-button delete-location" data-id="'+escapeText(x.id)+'">Apagar</button></span></div><p>'+escapeText(x.description||"Sem descrição.")+'</p><small>'+escapeText(x.visual_style||"Estilo visual não definido.")+'</small><small>'+escapeText(parseJsonField(x.reference_assets,[]).length)+' referência(s) visual(is)</small></article>').join(""):'<p class="mini-empty">Ainda não existem cenários.</p>';$("#location-list").querySelectorAll(".delete-location").forEach(b=>b.addEventListener("click",()=>deleteRecoverable("locations",b.dataset.id,"este cenário")));$("#location-list").querySelectorAll(".edit-location").forEach(b=>b.addEventListener("click",()=>editLocation(b.dataset.id)));}
@@ -93,7 +150,13 @@
   $("#location-form").addEventListener("submit",async e=>{e.preventDefault();const f=e.currentTarget,id=f.dataset.editId,fd=new FormData(f);const payload={name:String(fd.get("name")||"").trim(),description:String(fd.get("description")||""),visual_style:String(fd.get("visual_style")||""),reference_assets:String(fd.get("reference_assets")||"").split("\n").map(v=>v.trim()).filter(Boolean)};try{await api(id?"/api/locations/"+encodeURIComponent(id):"/api/locations",{method:id?"PATCH":"POST",body:JSON.stringify(id?payload:{...payload,series_id:state.currentSeries.id})});f.reset();delete f.dataset.editId;$("#location-dialog").close();$("#location-dialog h2").textContent="Novo cenário";f.querySelector('[type="submit"]').textContent="Guardar cenário";await loadLocations();notify(id?"Cenário atualizado.":"Cenário guardado com sucesso.","success");}catch(err){notify(err.message,"error");}});
   $("#episode-form").addEventListener("submit",async e=>{e.preventDefault();const f=e.currentTarget,id=f.dataset.editId,fd=new FormData(f),payload={episode_number:Number(fd.get("episode_number")),title:String(fd.get("title")||"").trim(),synopsis:String(fd.get("synopsis")||"")};try{await api(id?"/api/episodes/"+encodeURIComponent(id):"/api/episodes",{method:id?"PATCH":"POST",body:JSON.stringify(id?payload:{...payload,series_id:state.currentSeries.id,status:"draft"})});f.reset();delete f.dataset.editId;$("#episode-dialog").close();$("#episode-dialog h2").textContent="Novo episódio";f.querySelector('[type="submit"]').textContent="Guardar episódio";await loadEpisodes();notify(id?"Episódio atualizado.":"Episódio guardado com sucesso.","success");}catch(err){notify(err.message,"error");}});
   $("#scene-form").addEventListener("submit",async e=>{e.preventDefault();const f=e.currentTarget,id=f.dataset.editId,fd=new FormData(f),lines=String(fd.get("dialogue")||"").split("\n").map(v=>v.trim()).filter(Boolean),payload={scene_number:Number(fd.get("scene_number")),title:String(fd.get("title")||""),description:String(fd.get("description")||""),dialogue:lines,visual_prompt:String(fd.get("visual_prompt")||""),audio_config:{description:String(fd.get("audio_config")||"")}};try{const saved=await api(id?"/api/scenes/"+encodeURIComponent(id):"/api/scenes",{method:id?"PATCH":"POST",body:JSON.stringify(id?payload:{...payload,episode_id:state.currentEpisode.id,status:"pending"})});const sceneId=id||saved.scene?.id||saved.scenes?.id;if(sceneId)await saveSceneRelations(sceneId);f.reset();delete f.dataset.editId;$("#scene-dialog").close();$("#scene-dialog h2").textContent="Nova cena";f.querySelector('[type="submit"]').textContent="Guardar cena";await loadScenes();notify(id?"Cena atualizada.":"Cena guardada com sucesso.","success");}catch(err){notify(err.message,"error");}});
-  api("/api/health").then(h=>{const ready=h.checks?.database==="connected"&&h.checks?.media_storage==="connected";$("#connection-label").textContent=ready?"Armazenamento ligado":"Verificar ligações";$("#connection-dot").classList.toggle("offline",!ready);}).catch(()=>{$("#connection-label").textContent="API indisponível";$("#connection-dot").classList.add("offline");});
+
+  $("#upload-media").addEventListener("click",uploadMedia);
+  $("#refresh-media").addEventListener("click",()=>refreshMediaView().then(()=>notify("Biblioteca atualizada.","success")).catch(e=>notify(e.message,"error")));
+  $("#toggle-media-trash").addEventListener("click",async()=>{state.mediaTrash=!state.mediaTrash;$("#toggle-media-trash").textContent=state.mediaTrash?"← Voltar à biblioteca":"Ver ficheiros apagados";await refreshMediaView().catch(e=>notify(e.message,"error"));});
+  document.querySelectorAll(".media-filter").forEach(b=>b.addEventListener("click",()=>{state.mediaFilter=b.dataset.type;document.querySelectorAll(".media-filter").forEach(x=>x.classList.toggle("active",x===b));renderMedia();}));
+
+    api("/api/health").then(h=>{const ready=h.checks?.database==="connected"&&h.checks?.media_storage==="connected";$("#connection-label").textContent=ready?"Armazenamento ligado":"Verificar ligações";$("#connection-dot").classList.toggle("offline",!ready);}).catch(()=>{$("#connection-label").textContent="API indisponível";$("#connection-dot").classList.add("offline");});
   showHome();
   loadProjects().catch(e=>{projectList.innerHTML='<div class="empty-state"><strong>Não foi possível carregar os projetos</strong><p>Verifica a ligação e tenta novamente.</p></div>';notify(e.message,"error");});
 })();
