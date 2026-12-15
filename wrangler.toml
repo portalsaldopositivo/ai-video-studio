@@ -1,0 +1,7 @@
+name = "ai-video-studio"
+main = "src/index.js"
+compatibility_date = "2026-12-15"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
