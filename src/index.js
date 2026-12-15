@@ -235,12 +235,15 @@ const handleReset = async (request, env, url) => {
   const match=url.pathname.match(/^\/api\/reset\/(episodes|scenes)\/([^/]+)$/);
   if(request.method!=="POST"||!match)return json({error:"method_not_allowed"},405);
   const [_,table,id]=match;
-  const fields=table==="episodes"?"title='', synopsis='', status='draft'":"title='', description='', dialogue='[]', visual_prompt='', audio_config='{}', status='pending'";
+  const fields=table==="episodes"?"synopsis='', status='draft'":"description='', dialogue='[]', visual_prompt='', audio_config='{}', status='pending'";
   const result=await env.DB.prepare("UPDATE "+table+" SET "+fields+", deleted_at=NULL WHERE id=? AND deleted_at IS NULL").bind(id).run();
   if(!result.meta?.changes)return json({error:"not_found",message:"Registo não encontrado."},404);
   if(table==="scenes"){
     await env.DB.prepare("DELETE FROM scene_characters WHERE scene_id=?").bind(id).run();
     await env.DB.prepare("DELETE FROM scene_locations WHERE scene_id=?").bind(id).run();
+  } else {
+    await env.DB.prepare("DELETE FROM episode_characters WHERE episode_id=?").bind(id).run();
+    await env.DB.prepare("DELETE FROM episode_locations WHERE episode_id=?").bind(id).run();
   }
   return json({reset:true,id,entity_type:table});
 };
