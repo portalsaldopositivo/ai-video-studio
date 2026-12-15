@@ -370,6 +370,128 @@ const handleEpisodeCharacters = async (request, env, url) => {
 };
 
 
+
+const MEDIA_MAX_BYTES = 25 * 1024 * 1024;
+const MEDIA_TYPES = {
+  image: new Set(["image/jpeg","image/png","image/webp","image/gif"]),
+  video: new Set(["video/mp4","video/webm","video/quicktime"]),
+  audio: new Set(["audio/mpeg","audio/mp4","audio/wav","audio/x-wav","audio/ogg","audio/webm"])
+};
+const ensureMediaTable = async (env) => {
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS media_files (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, owner_type TEXT NOT NULL,
+    owner_id TEXT NOT NULL, asset_type TEXT NOT NULL, file_name TEXT NOT NULL,
+    storage_key TEXT NOT NULL UNIQUE, content_type TEXT NOT NULL, file_size INTEGER NOT NULL,
+    metadata TEXT DEFAULT '{}', created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP, deleted_at TEXT
+  )`).run();
+};
+const validateMediaOwner = async (env, projectId, ownerType, ownerId) => {
+  const queries = {
+    project: ["SELECT id FROM projects WHERE id = ?", projectId],
+    series: ["SELECT id FROM series WHERE id = ? AND project_id = ?", ownerId, projectId],
+    character: ["SELECT c.id FROM characters c JOIN series s ON s.id=c.series_id WHERE c.id=? AND s.project_id=? AND c.deleted_at IS NULL", ownerId, projectId],
+    location: ["SELECT l.id FROM locations l JOIN series s ON s.id=l.series_id WHERE l.id=? AND s.project_id=? AND l.deleted_at IS NULL", ownerId, projectId],
+    episode: ["SELECT e.id FROM episodes e JOIN series s ON s.id=e.series_id WHERE e.id=? AND s.project_id=? AND e.deleted_at IS NULL", ownerId, projectId],
+    scene: ["SELECT sc.id FROM scenes sc JOIN episodes e ON e.id=sc.episode_id JOIN series s ON s.id=e.series_id WHERE sc.id=? AND s.project_id=? AND sc.deleted_at IS NULL AND e.deleted_at IS NULL", ownerId, projectId]
+  };
+  const spec=queries[ownerType];
+  if(!spec) throw Object.assign(new Error("Tipo de destino inválido."),{status:400});
+  const stmt=ownerType==="project"?env.DB.prepare(spec[0]).bind(spec[1]):env.DB.prepare(spec[0]).bind(spec[1],spec[2]);
+  if(!(await stmt.first())) throw Object.assign(new Error("O destino escolhido não pertence a este projeto ou já não está disponível."),{status:404});
+};
+const safeMediaName = (name) => String(name||"ficheiro").replace(/[\\/\\0-\\x1f\\x7f]/g,"_").replace(/[^\\p{L}\\p{N}._() -]/gu,"_").slice(0,150) || "ficheiro";
+const readMediaForm = async (request) => {
+  const length=Number(request.headers.get("content-length")||0);
+  if(length>MEDIA_MAX_BYTES+1024*1024) throw Object.assign(new Error("O ficheiro ultrapassa o limite de 25 MB."),{status:413});
+  const form=await request.formData();
+  const file=form.get("file");
+  if(!file || typeof file.arrayBuffer!=="function" || !file.size) throw Object.assign(new Error("Escolhe um ficheiro válido."),{status:400});
+  if(file.size>MEDIA_MAX_BYTES) throw Object.assign(new Error("Cada ficheiro pode ter no máximo 25 MB."),{status:413});
+  const type=String(file.type||"").toLowerCase();
+  const kind=Object.keys(MEDIA_TYPES).find(k=>MEDIA_TYPES[k].has(type));
+  if(!kind) throw Object.assign(new Error("Formato não suportado. Usa imagens JPG, PNG, WEBP ou GIF; vídeos MP4, WEBM ou MOV; áudio MP3, M4A, WAV, OGG ou WEBM."),{status:415});
+  return {form,file,type,kind};
+};
+const handleMedia = async (request,env,url) => {
+  requireDatabase(env);
+  if(!env.MEDIA_BUCKET) throw Object.assign(new Error("O armazenamento R2 não está ligado neste ambiente."),{status:503});
+  await ensureMediaTable(env);
+  const parts=url.pathname.split("/").filter(Boolean);
+  if(url.pathname==="/api/media/upload" && request.method==="POST"){
+    const {form,file,type,kind}=await readMediaForm(request);
+    const projectId=cleanText(form.get("project_id"),"project_id",80,true);
+    const ownerType=cleanText(form.get("owner_type"),"owner_type",30,true);
+    const ownerId=cleanText(form.get("owner_id"),"owner_id",80,true);
+    await validateMediaOwner(env,projectId,ownerType,ownerId);
+    const id=crypto.randomUUID(), key="media/"+projectId+"/"+id;
+    const fileName=safeMediaName(file.name);
+    await env.MEDIA_BUCKET.put(key,await file.arrayBuffer(),{httpMetadata:{contentType:type,cacheControl:"private, no-store"}});
+    try{
+      await env.DB.prepare("INSERT INTO media_files (id,project_id,owner_type,owner_id,asset_type,file_name,storage_key,content_type,file_size,metadata) VALUES (?,?,?,?,?,?,?,?,?,?)")
+        .bind(id,projectId,ownerType,ownerId,kind,fileName,key,type,file.size,JSON.stringify({lastModified:file.lastModified||null})).run();
+    }catch(error){await env.MEDIA_BUCKET.delete(key);throw error;}
+    return json({media:{id,project_id:projectId,owner_type:ownerType,owner_id:ownerId,asset_type:kind,file_name:fileName,content_type:type,file_size:file.size,created_at:new Date().toISOString()}},201);
+  }
+  if(url.pathname==="/api/media" && request.method==="GET"){
+    const projectId=url.searchParams.get("project_id");
+    if(!projectId) throw Object.assign(new Error("Indica o projeto para consultar a Biblioteca de Mídia."),{status:400});
+    const kind=url.searchParams.get("type");
+    const ownerType=url.searchParams.get("owner_type");
+    const clauses=["project_id = ?","deleted_at IS NULL"], values=[projectId];
+    if(kind && ["image","video","audio"].includes(kind)){clauses.push("asset_type = ?");values.push(kind);}
+    if(ownerType){clauses.push("owner_type = ?");values.push(ownerType);}
+    const {results}=await env.DB.prepare("SELECT id,project_id,owner_type,owner_id,asset_type,file_name,content_type,file_size,created_at,updated_at FROM media_files WHERE "+clauses.join(" AND ")+" ORDER BY created_at DESC").bind(...values).all();
+    return json({media:results||[],max_file_size:MEDIA_MAX_BYTES});
+  }
+  if(url.pathname==="/api/media/trash" && request.method==="GET"){
+    const projectId=url.searchParams.get("project_id");
+    if(!projectId) throw Object.assign(new Error("Indica o projeto."),{status:400});
+    const {results}=await env.DB.prepare("SELECT id,project_id,owner_type,owner_id,asset_type,file_name,content_type,file_size,deleted_at FROM media_files WHERE project_id=? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC").bind(projectId).all();
+    return json({media:results||[]});
+  }
+  const fileMatch=url.pathname.match(/^\\/api\\/media\\/([^/]+)\\/file$/);
+  if(fileMatch && request.method==="GET"){
+    const item=await env.DB.prepare("SELECT * FROM media_files WHERE id=? AND deleted_at IS NULL").bind(fileMatch[1]).first();
+    if(!item) return json({error:"not_found",message:"Ficheiro não encontrado."},404);
+    const object=await env.MEDIA_BUCKET.get(item.storage_key);
+    if(!object) return json({error:"not_found",message:"O ficheiro não existe no armazenamento."},404);
+    return new Response(object.body,{headers:{
+      "content-type":item.content_type,"content-length":String(item.file_size),
+      "content-disposition":"inline; filename*=UTF-8''"+encodeURIComponent(item.file_name),
+      "cache-control":"private, no-store","x-content-type-options":"nosniff"
+    }});
+  }
+  const restoreMatch=url.pathname.match(/^\\/api\\/media\\/([^/]+)\\/restore$/);
+  if(restoreMatch && request.method==="POST"){
+    const result=await env.DB.prepare("UPDATE media_files SET deleted_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND deleted_at IS NOT NULL").bind(restoreMatch[1]).run();
+    if(!result.meta?.changes)return json({error:"not_found",message:"Ficheiro não encontrado na Lixeira."},404);
+    return json({restored:true,id:restoreMatch[1]});
+  }
+  const replaceMatch=url.pathname.match(/^\\/api\\/media\\/([^/]+)\\/replace$/);
+  if(replaceMatch && request.method==="POST"){
+    const old=await env.DB.prepare("SELECT * FROM media_files WHERE id=? AND deleted_at IS NULL").bind(replaceMatch[1]).first();
+    if(!old)return json({error:"not_found",message:"Ficheiro não encontrado."},404);
+    const {file,type,kind}=await readMediaForm(request);
+    if(kind!==old.asset_type)throw Object.assign(new Error("A substituição deve manter o mesmo tipo de mídia."),{status:400});
+    const key="media/"+old.project_id+"/"+crypto.randomUUID();
+    await env.MEDIA_BUCKET.put(key,await file.arrayBuffer(),{httpMetadata:{contentType:type,cacheControl:"private, no-store"}});
+    try{
+      await env.DB.prepare("UPDATE media_files SET file_name=?,storage_key=?,content_type=?,file_size=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+        .bind(safeMediaName(file.name),key,type,file.size,old.id).run();
+    }catch(error){await env.MEDIA_BUCKET.delete(key);throw error;}
+    await env.MEDIA_BUCKET.delete(old.storage_key);
+    return json({replaced:true,id:old.id});
+  }
+  const idMatch=url.pathname.match(/^\\/api\\/media\\/([^/]+)$/);
+  if(idMatch && request.method==="DELETE"){
+    const result=await env.DB.prepare("UPDATE media_files SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND deleted_at IS NULL").bind(idMatch[1]).run();
+    if(!result.meta?.changes)return json({error:"not_found",message:"Ficheiro não encontrado."},404);
+    return json({deleted:true,recoverable:true,id:idMatch[1]});
+  }
+  return json({error:"not_found",message:"Endpoint de mídia não encontrado."},404);
+};
+
 const getCookie = (request, name) => {
   const raw = request.headers.get("Cookie") || "";
   const item = raw.split(";").map(v => v.trim()).find(v => v.startsWith(name + "="));
@@ -490,6 +612,7 @@ export default {
 
     if (url.pathname.startsWith("/api/")) {
       try {
+        if (url.pathname === "/api/media" || url.pathname.startsWith("/api/media/")) return await handleMedia(request, env, url);
         if (url.pathname === "/api/trash" || url.pathname.startsWith("/api/trash/")) return await handleTrash(request, env, url);
         if (url.pathname.startsWith("/api/reset/")) return await handleReset(request, env, url);
         if (url.pathname === "/api/projects" || url.pathname.startsWith("/api/projects/")) {
