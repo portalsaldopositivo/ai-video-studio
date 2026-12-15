@@ -2,6 +2,15 @@ name = "ai-video-studio"
 main = "src/index.js"
 compatibility_date = "2026-12-15"
 
+[[d1_databases]]
+binding = "DB"
+database_name = "ai-video-studio-db"
+database_id = "0b992e22-750d-4afe-aaa6-c393f261830e"
+
+[[r2_buckets]]
+binding = "MEDIA_BUCKET"
+bucket_name = "ai-video-studio-assets"
+
 [assets]
 directory = "./public"
 binding = "ASSETS"
