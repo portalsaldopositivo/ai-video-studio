@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#101322">
   <meta name="description" content="AI Video Studio — estúdio independente para criar vídeos com IA e edição híbrida.">
   <title>AI Video Studio</title>
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/styles.css?v=2">
 </head>
 <body>
   <header class="topbar">
@@ -34,7 +34,7 @@
       </article>
     </section>
     <section class="projects-section">
-      <div class="section-heading"><div><p class="eyebrow">O TEU ESPAÇO DE TRABALHO</p><h2>Os meus projetos</h2><p class="section-description">Os projetos são guardados na tua base de dados, para poderes voltar a eles mais tarde.</p></div><button class="button button-primary create-button" id="new-project" type="button">＋ Novo projeto</button></div>
+      <div class="section-heading"><div><p class="eyebrow">O TEU ESPAÇO DE TRABALHO</p><h2>Os meus projetos</h2><p class="section-description">Os projetos são guardados na tua base de dados, para poderes voltar a eles mais tarde.</p></div><div class="heading-actions"><button class="button button-secondary" id="refresh-projects" type="button">↻ Atualizar</button><button class="button button-primary create-button" id="new-project" type="button">＋ Novo projeto</button></div></div>
       <div id="notice" class="notice" role="status" hidden><span></span><button id="dismiss-notice" aria-label="Fechar aviso">×</button></div>
       <div id="project-list" class="project-grid"><div class="loading-state">A carregar os teus projetos…</div></div>
     </section>
@@ -50,6 +50,6 @@
   </main>
   <dialog id="project-dialog" class="modal"><form id="project-form"><div class="modal-heading"><div><p class="eyebrow">NOVO TRABALHO</p><h2>Criar projeto</h2></div><button class="icon-button" id="close-project-dialog" type="button" aria-label="Fechar">×</button></div><label>Nome do projeto<input name="title" maxlength="160" required placeholder="Ex.: A Quinta Musical"></label><label>Descrição<textarea name="description" rows="3" maxlength="2000" placeholder="Conta brevemente o que pretendes criar."></textarea></label><label>Modo de produção<select name="mode" id="new-project-mode"><option value="ai">Totalmente IA</option><option value="hybrid">Híbrido</option></select></label><button class="button button-primary submit-button" type="submit">Criar projeto</button></form></dialog>
   <dialog id="series-dialog" class="modal"><form id="series-form"><div class="modal-heading"><div><p class="eyebrow">NOVO CONTEÚDO</p><h2>Criar série</h2></div><button class="icon-button" id="close-series-dialog" type="button" aria-label="Fechar">×</button></div><label>Nome da série<input name="title" maxlength="160" required placeholder="Nome da série"></label><label>Género<input name="genre" maxlength="120" placeholder="Infantil, romance, ficção, finanças…"></label><label>Descrição<textarea name="description" rows="3" placeholder="Resumo da série."></textarea></label><label>Estilo visual<input name="style" maxlength="200" placeholder="Ex.: animação 3D colorida"></label><button class="button button-primary submit-button" type="submit">Guardar série</button></form></dialog>
-  <script src="/app.js" defer></script>
+  <script src="/app.js?v=2" defer></script>
 </body>
 </html>
