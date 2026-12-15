@@ -271,6 +271,19 @@
   $("#timeline-save").addEventListener("click",saveTimeline);
   $("#timeline-new").addEventListener("click",()=>{timelineState={id:null,title:"",clips:[]};$("#timeline-title").value="";renderTimeline();});
 
+  async function submitAIAdaptation(e){
+    e.preventDefault();
+    if(!state.currentProject||state.currentProject.mode!=="ai")return notify("Abre um projeto no modo Totalmente IA para usar esta ferramenta.","error");
+    const form=e.currentTarget,fd=new FormData(form),button=form.querySelector("[type=submit]"),status=$("#ai-adapt-status");
+    const payload={project_id:state.currentProject.id,title:String(fd.get("title")||"").trim(),genre:String(fd.get("genre")||"").trim(),animation_style:String(fd.get("animation_style")||"3d"),episode_count:Number(fd.get("episode_count")||2),source_text:String(fd.get("source_text")||"").trim()};
+    if(payload.source_text.length<80)return notify("O texto precisa de pelo menos 80 caracteres.","error");
+    button.disabled=true;status.textContent="A IA está a analisar a história e a criar personagens, cenários, episódios e cenas…";
+    try{const result=await api("/api/production/adapt",{method:"POST",body:JSON.stringify(payload)});status.textContent=result.message+" "+result.episodes+" episódio(s), "+result.scenes+" cenas.";form.reset();await loadSeries();notify("Adaptação criada e guardada. Abre a nova série na lista para rever as cenas.","success");}
+    catch(error){status.textContent=error.message;notify(error.message,"error");}
+    finally{button.disabled=false;}
+  }
+
+  $("#ai-adapt-form").addEventListener("submit",submitAIAdaptation);
   $("#production-job-form").addEventListener("submit",submitProductionJob);
   $("#refresh-production").addEventListener("click",()=>loadProduction().then(()=>notify("Centro de produção atualizado.","success")).catch(e=>notify(e.message,"error")));
   $("#save-production-import").addEventListener("click",saveProductionImport);
