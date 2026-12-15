@@ -223,7 +223,7 @@ export async function handleProduction(request,env,url){
         const jobId=id(),input={prompt,scene_number:scene.scene_number,episode_title:episode.title,series_title:episode.series_title,genre:episode.genre,style:episode.style,characters:cast.results||[],locations:places.results||[],dialogue:dialogueText,mode:project.mode};
         let status="waiting_provider",info={};
         if(provider==="replicate"||provider==="fal"){
-          try{info=await startProvider(env,provider,input,type);status=info.provider_status==="succeeded"?"completed":"processing";}
+          try{info=await startProvider(env,provider,input,type);status=info.provider_status==="succeeded"?"completed":info.provider_status==="failed"?"failed":"processing";}
           catch(error){if(error.status!==409)throw error;}
         }
         await env.DB.prepare(`INSERT INTO production_jobs (id,project_id,series_id,episode_id,scene_id,mode,job_type,provider,model,status,prompt,input_json,output_json,provider_job_id,status_url,result_url,error_message,progress,created_at,updated_at,completed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
