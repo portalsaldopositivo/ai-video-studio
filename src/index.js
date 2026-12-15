@@ -260,6 +260,33 @@ const handleEntity = async (request, env, url, entityName) => {
   return json({ error: "method_not_allowed", message: "Aceita GET, POST e PATCH. A eliminação está desativada nesta fase para proteger os dados." }, 405);
 };
 
+const RELATION_CONFIG = {
+  "episode-locations": { table: "episode_locations", owner: "episode_id", target: "location_id", targetTable: "locations" },
+  "scene-cast": { table: "scene_characters", owner: "scene_id", target: "character_id", targetTable: "characters" },
+  "scene-location": { table: "scene_locations", owner: "scene_id", target: "location_id", targetTable: "locations" },
+};
+const handleRelations = async (request, env, url, name) => {
+  requireDatabase(env); const c = RELATION_CONFIG[name];
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS " + c.table + " (id TEXT PRIMARY KEY, " + c.owner + " TEXT NOT NULL, " + c.target + " TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(" + c.owner + ", " + c.target + "))").run();
+  if (request.method === "GET") {
+    const ownerId=url.searchParams.get(c.owner); if(!ownerId) throw Object.assign(new Error("Indica o identificador do registo."),{status:400});
+    const q="SELECT r.id, r."+c.owner+", r."+c.target+", t.name, t.appearance, t.personality, t.voice_profile, t.visual_style, t.description FROM "+c.table+" r JOIN "+c.targetTable+" t ON t.id=r."+c.target+" WHERE r."+c.owner+"=? ORDER BY t.name";
+    const result=await env.DB.prepare(q).bind(ownerId).all(); return json({items:result.results||[]});
+  }
+  if(request.method==="POST"){
+    const body=await readJson(request), ownerId=cleanText(body.owner_id,"owner_id",80,true);
+    const ids=Array.isArray(body.ids)?[...new Set(body.ids.filter(x=>typeof x==="string"&&x.trim()))]:[];
+    if(ids.length>50) throw Object.assign(new Error("Podes associar no máximo 50 elementos."),{status:400});
+    const ownerTable=name==="episode-locations"?"episodes":"scenes";
+    const owner=await env.DB.prepare("SELECT id, series_id FROM "+ownerTable+" WHERE id=?").bind(ownerId).first();
+    if(!owner) throw Object.assign(new Error("Episódio ou cena não encontrado."),{status:404});
+    for(const id of ids){const target=await env.DB.prepare("SELECT id, series_id FROM "+c.targetTable+" WHERE id=?").bind(id).first();if(!target||target.series_id!==owner.series_id)throw Object.assign(new Error("Os elementos devem pertencer à mesma série."),{status:400});}
+    await env.DB.prepare("DELETE FROM "+c.table+" WHERE "+c.owner+"=?").bind(ownerId).run();
+    for(const id of ids) await env.DB.prepare("INSERT OR IGNORE INTO "+c.table+" (id,"+c.owner+","+c.target+") VALUES (?,?,?)").bind(crypto.randomUUID(),ownerId,id).run();
+    return json({saved:true,count:ids.length});
+  }
+  return json({error:"method_not_allowed"},405);
+};
 const handleEpisodeCharacters = async (request, env, url) => {
   requireDatabase(env);
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS episode_characters (id TEXT PRIMARY KEY, episode_id TEXT NOT NULL, character_id TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(episode_id, character_id))").run();
@@ -346,6 +373,8 @@ export default {
         if (url.pathname === "/api/projects" || url.pathname.startsWith("/api/projects/")) {
           return await handleProjects(request, env, url);
         }
+        const relationMatch = url.pathname.match(/^\/api\/(episode-locations|scene-cast|scene-location)$/);
+        if (relationMatch) return await handleRelations(request, env, url, relationMatch[1]);
         if (url.pathname === "/api/episode-characters" || url.pathname.startsWith("/api/episode-characters/")) return await handleEpisodeCharacters(request, env, url);
         const entityMatch = url.pathname.match(/^\/api\/(series|characters|locations|episodes|scenes|assets|production_checkpoints|project_versions)(?:\/[^/]+)?$/);
         if (entityMatch) return await handleEntity(request, env, url, entityMatch[1]);
