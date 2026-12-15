@@ -260,6 +260,34 @@ const handleEntity = async (request, env, url, entityName) => {
   return json({ error: "method_not_allowed", message: "Aceita GET, POST e PATCH. A eliminação está desativada nesta fase para proteger os dados." }, 405);
 };
 
+const handleEpisodeCharacters = async (request, env, url) => {
+  requireDatabase(env);
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS episode_characters (id TEXT PRIMARY KEY, episode_id TEXT NOT NULL, character_id TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(episode_id, character_id))").run();
+  const linkId = url.pathname.split("/").filter(Boolean)[2];
+  if (request.method === "GET" && !linkId) {
+    const episodeId = url.searchParams.get("episode_id");
+    if (!episodeId) throw Object.assign(new Error("Indica o parâmetro episode_id."), { status: 400 });
+    const { results } = await env.DB.prepare("SELECT ec.id, ec.episode_id, ec.character_id, c.name, c.appearance, c.personality, c.voice_profile, c.reference_assets FROM episode_characters ec JOIN characters c ON c.id = ec.character_id WHERE ec.episode_id = ? ORDER BY c.name ASC").bind(episodeId).all();
+    return json({ episode_characters: results || [] });
+  }
+  if (request.method === "POST" && !linkId) {
+    const body = await readJson(request);
+    if (!body.episode_id || !body.character_id) throw Object.assign(new Error("Seleciona o episódio e a personagem."), { status: 400 });
+    const valid = await env.DB.prepare("SELECT e.id FROM episodes e JOIN characters c ON c.series_id = e.series_id WHERE e.id = ? AND c.id = ?").bind(body.episode_id, body.character_id).first();
+    if (!valid) throw Object.assign(new Error("A personagem deve pertencer à mesma série do episódio."), { status: 400 });
+    const id = crypto.randomUUID();
+    await env.DB.prepare("INSERT OR IGNORE INTO episode_characters (id, episode_id, character_id) VALUES (?, ?, ?)").bind(id, body.episode_id, body.character_id).run();
+    const record = await env.DB.prepare("SELECT ec.id, ec.episode_id, ec.character_id, c.name FROM episode_characters ec JOIN characters c ON c.id = ec.character_id WHERE ec.episode_id = ? AND ec.character_id = ?").bind(body.episode_id, body.character_id).first();
+    return json({ episode_character: record }, 201);
+  }
+  if (request.method === "DELETE" && linkId) {
+    const result = await env.DB.prepare("DELETE FROM episode_characters WHERE id = ?").bind(linkId).run();
+    if (!result.meta?.changes) return json({ error: "not_found", message: "Associação não encontrada." }, 404);
+    return json({ removed: true, id: linkId });
+  }
+  return json({ error: "method_not_allowed" }, 405);
+};
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -318,6 +346,7 @@ export default {
         if (url.pathname === "/api/projects" || url.pathname.startsWith("/api/projects/")) {
           return await handleProjects(request, env, url);
         }
+        if (url.pathname === "/api/episode-characters" || url.pathname.startsWith("/api/episode-characters/")) return await handleEpisodeCharacters(request, env, url);
         const entityMatch = url.pathname.match(/^\/api\/(series|characters|locations|episodes|scenes|assets|production_checkpoints|project_versions)(?:\/[^/]+)?$/);
         if (entityMatch) return await handleEntity(request, env, url, entityMatch[1]);
         return json({ error: "not_found", message: "Endpoint não encontrado." }, 404);
