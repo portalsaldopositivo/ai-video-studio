@@ -260,6 +260,13 @@
     finally{button.disabled=false;}
   });
 
+  $("#timeline-render").addEventListener("click",async()=>{
+    if(!timelineState.id)return notify("Guarda primeiro a montagem antes de exportar.","error");
+    const button=$("#timeline-render"),status=$("#timeline-render-status");button.disabled=true;status.textContent="A enviar montagem para renderização…";
+    try{await api("/api/production/render",{method:"POST",body:JSON.stringify({project_id:state.currentProject.id,timeline_id:timelineState.id,resolution:$("#timeline-resolution").value,aspect_ratio:$("#timeline-aspect").value,fps:30})});status.textContent="Exportação iniciada. Acompanha o trabalho no Centro de Produção.";await loadProduction();notify("Montagem enviada para exportação MP4.","success");}
+    catch(error){status.textContent=error.message;notify(error.message,"error");}
+    finally{button.disabled=false;}
+  });
   $("#timeline-add-clip").addEventListener("click",addTimelineClip);
   $("#timeline-save").addEventListener("click",saveTimeline);
   $("#timeline-new").addEventListener("click",()=>{timelineState={id:null,title:"",clips:[]};$("#timeline-title").value="";renderTimeline();});
