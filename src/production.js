@@ -108,6 +108,46 @@ export async function handleProduction(request,env,url){
   await ensure(env.DB);
   const path=url.pathname;
   if(path==="/api/production/providers"&&request.method==="GET")return json({providers:providers(env),generation_ready:Object.values(providers(env)).some(x=>x.configured),note:"As chaves ficam nos Secrets da Cloudflare; nunca são guardadas na base de dados."});
+  if(path==="/api/production/batch"&&request.method==="POST"){
+    const body=await request.json().catch(()=>({}));
+    if(!body.project_id||!body.episode_id)throw fail("Indica o projeto e o episódio.");
+    const project=await env.DB.prepare("SELECT id,mode FROM projects WHERE id=?").bind(body.project_id).first();
+    const episode=await env.DB.prepare("SELECT e.id,e.title,e.synopsis,e.series_id,s.project_id,s.title AS series_title,s.genre,s.style,s.bible FROM episodes e JOIN series s ON s.id=e.series_id WHERE e.id=? AND s.project_id=? AND e.deleted_at IS NULL").bind(body.episode_id,body.project_id).first();
+    if(!project||!episode)throw fail("Projeto ou episódio não encontrado.",404);
+    const scenes=await env.DB.prepare("SELECT * FROM scenes WHERE episode_id=? AND deleted_at IS NULL ORDER BY scene_number").bind(episode.id).all();
+    if(!(scenes.results||[]).length)throw fail("Este episódio ainda não tem cenas.");
+    const provider=String(body.provider||"");
+    const requested=Array.isArray(body.types)?body.types:["image","voice","video"];
+    const types=[...new Set(requested.filter(x=>["image","voice","music","video"].includes(x)))];
+    if(!types.length)throw fail("Seleciona pelo menos um tipo de produção.");
+    const created=[];
+    for(const scene of scenes.results){
+      const [cast,places]=await Promise.all([
+        env.DB.prepare("SELECT c.name,c.appearance,c.personality,c.voice_profile FROM scene_characters sc JOIN characters c ON c.id=sc.character_id WHERE sc.scene_id=? AND c.deleted_at IS NULL").bind(scene.id).all(),
+        env.DB.prepare("SELECT l.name,l.description,l.visual_style FROM scene_locations sl JOIN locations l ON l.id=sl.location_id WHERE sl.scene_id=? AND l.deleted_at IS NULL").bind(scene.id).all()
+      ]);
+      const characterText=(cast.results||[]).map(c=>c.name+": "+(c.appearance||"")+". Personalidade: "+(c.personality||"")).join("\\n");
+      const locationText=(places.results||[]).map(l=>l.name+": "+(l.description||"")+". Estilo: "+(l.visual_style||"")).join("\\n");
+      const dialogue=parse(scene.dialogue,[]);
+      const dialogueText=Array.isArray(dialogue)?dialogue.map(x=>typeof x==="string"?x:(x.character||"")+": "+(x.text||"")).join("\\n"):String(dialogue||"");
+      for(const type of types){
+        const prompt=type==="image"?"Imagem cinematográfica para a cena "+scene.scene_number+" de "+episode.title+". "+(scene.visual_prompt||scene.description||"")+". Personagens: "+characterText+". Cenário: "+locationText+". Estilo da série: "+(episode.style||"")+". Manter rigorosamente a continuidade visual.":
+          type==="voice"?"Narração e interpretação de diálogos da cena "+scene.scene_number+". Personagens e perfis: "+characterText+". Diálogo: "+dialogueText+". Português natural, vozes consistentes, sem inventar falas.":
+          type==="music"?"Música e ambiente sonoro para a cena "+scene.scene_number+". "+(scene.audio_config||"")+". Ambiente: "+locationText+". Sem sobrepor os diálogos.":
+          "Vídeo da cena "+scene.scene_number+" de "+episode.title+". "+(scene.visual_prompt||scene.description||"")+". Personagens: "+characterText+". Cenário: "+locationText+". Diálogo: "+dialogueText+". Continuidade rigorosa com a série.";
+        const jobId=id(),input={prompt,scene_number:scene.scene_number,episode_title:episode.title,series_title:episode.series_title,genre:episode.genre,style:episode.style,characters:cast.results||[],locations:places.results||[],dialogue:dialogueText,mode:project.mode};
+        let status="waiting_provider",info={};
+        if(provider==="replicate"||provider==="fal"){
+          try{info=await startProvider(env,provider,input,type);status=info.provider_status==="succeeded"?"completed":"processing";}
+          catch(error){if(error.status!==409)throw error;}
+        }
+        await env.DB.prepare(`INSERT INTO production_jobs (id,project_id,series_id,episode_id,scene_id,mode,job_type,provider,model,status,prompt,input_json,output_json,provider_job_id,status_url,result_url,error_message,progress,created_at,updated_at,completed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+          .bind(jobId,project.id,episode.series_id,episode.id,scene.id,project.mode,type,provider||null,info.model||null,status,prompt,JSON.stringify(input),JSON.stringify(info.raw||{}),info.provider_job_id||null,info.status_url||null,info.result_url||null,null,status==="completed"?100:0,stamp(),stamp(),status==="completed"?stamp():null).run();
+        created.push({id:jobId,scene_number:scene.scene_number,job_type:type,status});
+      }
+    }
+    return json({created,count:created.length,scenes:scenes.results.length,message:"Pipeline do episódio criado. Os pedidos sem fornecedor configurado ficaram guardados e podem ser retomados."},201);
+  }
   if(path==="/api/production/jobs"&&request.method==="GET"){
     const project=url.searchParams.get("project_id");if(!project)throw fail("Indica project_id para consultar a fila.");
     const rows=await env.DB.prepare("SELECT * FROM production_jobs WHERE project_id=? ORDER BY created_at DESC").bind(project).all();
