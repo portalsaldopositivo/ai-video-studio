@@ -1,4 +1,31 @@
-(() => {
+(async () => {
+  const loginScreen=document.querySelector("#login-screen");
+  const loginForm=document.querySelector("#login-form");
+  const loginError=document.querySelector("#login-error");
+  let authState={authenticated:false,configured:true};
+  try {
+    const response=await fetch("/api/auth/session",{headers:{accept:"application/json"},cache:"no-store"});
+    authState=await response.json();
+  } catch {}
+  if(!authState.authenticated){
+    document.body.classList.remove("authenticated");
+    loginScreen.hidden=false;
+    if(!authState.configured) loginError.textContent="A senha privada ainda não está configurada. Primeiro adiciona STUDIO_ACCESS_PASSWORD nos Secrets da Cloudflare.";
+    loginForm.addEventListener("submit",async event=>{
+      event.preventDefault();
+      const button=loginForm.querySelector('[type="submit"]');
+      button.disabled=true; loginError.textContent="";
+      try {
+        const response=await fetch("/api/auth/login",{method:"POST",headers:{"content-type":"application/json","accept":"application/json"},body:JSON.stringify({password:loginForm.elements.password.value})});
+        const data=await response.json().catch(()=>({}));
+        if(!response.ok) throw new Error(data.message||"Não foi possível iniciar sessão.");
+        location.reload();
+      } catch(error){loginError.textContent=error.message;}
+      finally{button.disabled=false;}
+    });
+    return;
+  }
+  document.body.classList.add("authenticated");
   const $ = (s, root=document) => root.querySelector(s);
   const state = { projects: [], currentProject: null, series: [], currentSeries: null, characters: [], locations: [], episodes: [], scenes: [], currentEpisode: null, episodeCharacters: [], creatingEpisodeCharacter: false, activeMode: null, sourceView: "home" };
   const status = $("#notice"), projectList = $("#project-list"), workspace = $("#project-workspace"), projectForm = $("#project-form"), seriesForm = $("#series-form");
