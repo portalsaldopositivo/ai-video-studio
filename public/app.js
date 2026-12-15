@@ -172,7 +172,7 @@
     e.preventDefault();const form=e.currentTarget,fd=new FormData(form),type=String(fd.get("job_type")),provider=String(fd.get("provider")||""),episode=String(fd.get("episode_id")||""),prompt=String(fd.get("prompt")||"").trim();
     if(type!=="assembly"&&!prompt)return notify("Escreve a descrição do que pretendes produzir.","error");
     const button=form.querySelector('[type="submit"]');button.disabled=true;
-    try{const d=await api("/api/production/jobs",{method:"POST",body:JSON.stringify({project_id:state.currentProject.id,series_id:state.currentSeries?.id||null,episode_id:episode||null,mode:state.currentProject.mode,job_type:type,provider:type==="video"?provider:"",prompt,input:{prompt,mode:state.currentProject.mode,episode_id:episode||null}})});form.reset();await loadProduction();notify(d.message||"Trabalho guardado.","success");}
+    try{const d=await api("/api/production/jobs",{method:"POST",body:JSON.stringify({project_id:state.currentProject.id,series_id:state.currentSeries?.id||null,episode_id:episode||null,mode:state.currentProject.mode,job_type:type,provider:type==="assembly"||type==="storyboard"?"":provider,prompt,input:{prompt,mode:state.currentProject.mode,episode_id:episode||null}})});form.reset();await loadProduction();notify(d.message||"Trabalho guardado.","success");}
     catch(err){notify(err.message,"error");}finally{button.disabled=false;}
   }
   async function saveProductionImport(){
@@ -317,7 +317,7 @@
   $("#refresh-production").addEventListener("click",()=>loadProduction().then(()=>notify("Centro de produção atualizado.","success")).catch(e=>notify(e.message,"error")));
   $("#save-production-import").addEventListener("click",saveProductionImport);
   $("#save-production-checkpoint").addEventListener("click",saveProductionCheckpoint);
-  $("#production-job-type").addEventListener("change",()=>{$("#production-provider").disabled=$("#production-job-type").value!=="video";});
+  $("#production-job-type").addEventListener("change",()=>{$("#production-provider").disabled=["assembly","storyboard"].includes($("#production-job-type").value);});
 
   $("#upload-media").addEventListener("click",uploadMedia);
   $("#refresh-media").addEventListener("click",()=>refreshMediaView().then(()=>notify("Biblioteca atualizada.","success")).catch(e=>notify(e.message,"error")));
