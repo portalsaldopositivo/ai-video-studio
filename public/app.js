@@ -116,6 +116,7 @@
   async function loadProduction(){
     if(!state.currentProject)return;
     $("#production-mode-label").textContent=modeName(state.currentProject.mode);
+    $("#ai-adapt-panel").hidden=state.currentProject.mode!=="ai";
     const [p,j,i,c]=await Promise.all([
       api("/api/production/providers"),
       api("/api/production/jobs?project_id="+encodeURIComponent(state.currentProject.id)),
@@ -284,6 +285,7 @@
   }
 
   $("#ai-adapt-form").addEventListener("submit",submitAIAdaptation);
+  $("#ai-adapt-file").addEventListener("change",async e=>{const file=e.target.files&&e.target.files[0];if(!file)return;if(file.size>2*1024*1024){notify("O ficheiro de texto não pode ultrapassar 2 MB.","error");e.target.value="";return;}try{const value=await file.text();$("#ai-adapt-form [name=source_text]").value=value;const title=$("#ai-adapt-form [name=title]");if(!title.value)title.value=file.name.replace(/\\.[^.]+$/,"");notify("Texto carregado. Revê o conteúdo antes de adaptar.","success");}catch(error){notify("Não foi possível ler este ficheiro.","error");}});
   $("#production-job-form").addEventListener("submit",submitProductionJob);
   $("#refresh-production").addEventListener("click",()=>loadProduction().then(()=>notify("Centro de produção atualizado.","success")).catch(e=>notify(e.message,"error")));
   $("#save-production-import").addEventListener("click",saveProductionImport);
