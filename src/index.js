@@ -324,7 +324,7 @@ const handleRelations = async (request, env, url, name) => {
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS " + c.table + " (id TEXT PRIMARY KEY, " + c.owner + " TEXT NOT NULL, " + c.target + " TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(" + c.owner + ", " + c.target + "))").run();
   if (request.method === "GET") {
     const ownerId=url.searchParams.get(c.owner); if(!ownerId) throw Object.assign(new Error("Indica o identificador do registo."),{status:400});
-    const q="SELECT r.id, r."+c.owner+", r."+c.target+", t.name, t.appearance, t.personality, t.voice_profile, t.visual_style, t.description FROM "+c.table+" r JOIN "+c.targetTable+" t ON t.id=r."+c.target+" WHERE r."+c.owner+"=? ORDER BY t.name";
+    const q="SELECT r.id, r."+c.owner+", r."+c.target+", t.name, t.appearance, t.personality, t.voice_profile, t.visual_style, t.description FROM "+c.table+" r JOIN "+c.targetTable+" t ON t.id=r."+c.target+" WHERE r."+c.owner+"=? AND t.deleted_at IS NULL ORDER BY t.name";
     const result=await env.DB.prepare(q).bind(ownerId).all(); return json({items:result.results||[]});
   }
   if(request.method==="POST"){
@@ -332,9 +332,9 @@ const handleRelations = async (request, env, url, name) => {
     const ids=Array.isArray(body.ids)?[...new Set(body.ids.filter(x=>typeof x==="string"&&x.trim()))]:[];
     if(ids.length>50) throw Object.assign(new Error("Podes associar no máximo 50 elementos."),{status:400});
     const ownerTable=name==="episode-locations"?"episodes":"scenes";
-    const owner=await env.DB.prepare("SELECT id, series_id FROM "+ownerTable+" WHERE id=?").bind(ownerId).first();
+    const owner=await env.DB.prepare("SELECT id, series_id FROM "+ownerTable+" WHERE id=? AND deleted_at IS NULL").bind(ownerId).first();
     if(!owner) throw Object.assign(new Error("Episódio ou cena não encontrado."),{status:404});
-    for(const id of ids){const target=await env.DB.prepare("SELECT id, series_id FROM "+c.targetTable+" WHERE id=?").bind(id).first();if(!target||target.series_id!==owner.series_id)throw Object.assign(new Error("Os elementos devem pertencer à mesma série."),{status:400});}
+    for(const id of ids){const target=await env.DB.prepare("SELECT id, series_id FROM "+c.targetTable+" WHERE id=? AND deleted_at IS NULL").bind(id).first();if(!target||target.series_id!==owner.series_id)throw Object.assign(new Error("Os elementos devem pertencer à mesma série."),{status:400});}
     await env.DB.prepare("DELETE FROM "+c.table+" WHERE "+c.owner+"=?").bind(ownerId).run();
     for(const id of ids) await env.DB.prepare("INSERT OR IGNORE INTO "+c.table+" (id,"+c.owner+","+c.target+") VALUES (?,?,?)").bind(crypto.randomUUID(),ownerId,id).run();
     return json({saved:true,count:ids.length});
@@ -348,13 +348,13 @@ const handleEpisodeCharacters = async (request, env, url) => {
   if (request.method === "GET" && !linkId) {
     const episodeId = url.searchParams.get("episode_id");
     if (!episodeId) throw Object.assign(new Error("Indica o parâmetro episode_id."), { status: 400 });
-    const { results } = await env.DB.prepare("SELECT ec.id, ec.episode_id, ec.character_id, c.name, c.appearance, c.personality, c.voice_profile, c.reference_assets FROM episode_characters ec JOIN characters c ON c.id = ec.character_id WHERE ec.episode_id = ? ORDER BY c.name ASC").bind(episodeId).all();
+    const { results } = await env.DB.prepare("SELECT ec.id, ec.episode_id, ec.character_id, c.name, c.appearance, c.personality, c.voice_profile, c.reference_assets FROM episode_characters ec JOIN characters c ON c.id = ec.character_id WHERE ec.episode_id = ? AND c.deleted_at IS NULL ORDER BY c.name ASC").bind(episodeId).all();
     return json({ episode_characters: results || [] });
   }
   if (request.method === "POST" && !linkId) {
     const body = await readJson(request);
     if (!body.episode_id || !body.character_id) throw Object.assign(new Error("Seleciona o episódio e a personagem."), { status: 400 });
-    const valid = await env.DB.prepare("SELECT e.id FROM episodes e JOIN characters c ON c.series_id = e.series_id WHERE e.id = ? AND c.id = ?").bind(body.episode_id, body.character_id).first();
+    const valid = await env.DB.prepare("SELECT e.id FROM episodes e JOIN characters c ON c.series_id = e.series_id WHERE e.id = ? AND c.id = ? AND e.deleted_at IS NULL AND c.deleted_at IS NULL").bind(body.episode_id, body.character_id).first();
     if (!valid) throw Object.assign(new Error("A personagem deve pertencer à mesma série do episódio."), { status: 400 });
     const id = crypto.randomUUID();
     await env.DB.prepare("INSERT OR IGNORE INTO episode_characters (id, episode_id, character_id) VALUES (?, ?, ?)").bind(id, body.episode_id, body.character_id).run();
