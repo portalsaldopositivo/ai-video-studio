@@ -10,63 +10,46 @@
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="/" aria-label="AI Video Studio">
-      <span class="brand-mark">▶</span>
-      <span>AI Video <strong>Studio</strong></span>
-    </a>
-    <span class="status"><i></i> Estúdio independente</span>
+    <a class="brand" href="/" aria-label="AI Video Studio"><span class="brand-mark">▶</span><span>AI Video <strong>Studio</strong></span></a>
+    <div class="connection"><i id="connection-dot"></i><span id="connection-label">A verificar ligação…</span></div>
   </header>
-
   <main class="shell">
     <section class="hero">
-      <p class="eyebrow">CRIAÇÃO AUDIOVISUAL</p>
+      <p class="eyebrow">ESTÚDIO DE CRIAÇÃO AUDIOVISUAL</p>
       <h1>As tuas histórias.<br><span>Em movimento.</span></h1>
-      <p class="intro">Transforma livros, ideias e imagens em projetos audiovisuais. Cria séries, desenvolve personagens e organiza cada episódio num só espaço.</p>
+      <p class="intro">Cria séries, episódios e vídeos a partir de livros, ideias e materiais próprios. Organiza personagens, cenários e cenas num único espaço de produção.</p>
     </section>
-
     <section class="mode-grid" aria-label="Modos de produção">
       <article class="mode-card featured">
-        <div class="mode-icon">✦</div>
-        <p class="eyebrow">MODO 01</p>
-        <h2>Totalmente IA</h2>
-        <p>Desenvolve histórias, personagens, cenários, diálogos, vozes e cenas com serviços de inteligência artificial.</p>
-        <ul>
-          <li>Criação de séries e episódios</li>
-          <li>Continuidade de personagens</li>
-          <li>Guião, cenas, voz e música</li>
-        </ul>
-        <button type="button" disabled>Em desenvolvimento</button>
+        <div class="mode-icon">✦</div><p class="eyebrow">MODO 01</p><h2>Totalmente IA</h2>
+        <p>Desenvolve a tua história com apoio de IA: desde o conceito e guião até às personagens, cenas, vozes e música.</p>
+        <ul><li>Séries com vários episódios</li><li>Ficha e continuidade de personagens</li><li>Guião, cenas e configuração de áudio</li></ul>
+        <button class="button button-primary" id="mode-ai" type="button">Começar projeto IA <span>→</span></button>
       </article>
-
       <article class="mode-card">
-        <div class="mode-icon">◫</div>
-        <p class="eyebrow">MODO 02</p>
-        <h2>Híbrido</h2>
-        <p>Combina ferramentas de IA com imagens, vídeos, áudios e materiais que já tens.</p>
-        <ul>
-          <li>Animação de imagens</li>
-          <li>Narração, legendas e música</li>
-          <li>Montagem e organização de cenas</li>
-        </ul>
-        <button type="button" disabled>Em desenvolvimento</button>
+        <div class="mode-icon">◫</div><p class="eyebrow">MODO 02</p><h2>Híbrido</h2>
+        <p>Combina ferramentas de IA com as tuas próprias imagens, vídeos, gravações e ficheiros.</p>
+        <ul><li>Materiais próprios e biblioteca</li><li>Narração, legendas e música</li><li>Montagem de cenas e sequência</li></ul>
+        <button class="button button-secondary" id="mode-hybrid" type="button">Começar projeto híbrido <span>→</span></button>
       </article>
     </section>
-
-    <section class="workspace">
-      <div>
-        <p class="eyebrow">O TEU ESPAÇO DE TRABALHO</p>
-        <h2>Projetos e séries</h2>
-        <p>Esta área será ligada ao armazenamento persistente na próxima etapa. Ainda não guardes trabalhos importantes nesta versão inicial.</p>
-      </div>
-      <div class="workspace-state">
-        <span class="state-icon">▤</span>
-        <strong>Preparado para receber os teus projetos</strong>
-        <small>A base de dados ainda será configurada.</small>
+    <section class="projects-section">
+      <div class="section-heading"><div><p class="eyebrow">O TEU ESPAÇO DE TRABALHO</p><h2>Os meus projetos</h2><p class="section-description">Os projetos são guardados na tua base de dados, para poderes voltar a eles mais tarde.</p></div><button class="button button-primary create-button" id="new-project" type="button">＋ Novo projeto</button></div>
+      <div id="notice" class="notice" role="status" hidden><span></span><button id="dismiss-notice" aria-label="Fechar aviso">×</button></div>
+      <div id="project-list" class="project-grid"><div class="loading-state">A carregar os teus projetos…</div></div>
+    </section>
+    <section id="workspace-placeholder" class="workspace-placeholder"><span class="placeholder-icon">✧</span><div><strong>O teu próximo projeto começa aqui</strong><p>Cria um projeto ou abre um existente para gerir as suas séries e produção.</p></div></section>
+    <section id="project-workspace" class="project-workspace" hidden>
+      <div class="workspace-heading"><button id="back-to-projects" class="text-button" type="button">← Voltar aos projetos</button><span id="workspace-mode" class="project-mode"></span><h2 id="workspace-title"></h2><p id="workspace-description"></p></div>
+      <div class="workspace-grid">
+        <section class="workspace-panel series-panel"><div class="panel-heading"><div><p class="eyebrow">DESENVOLVIMENTO</p><h3>Séries</h3></div><button id="new-series" class="button button-primary" type="button">＋ Nova série</button></div><div id="series-list"><div class="mini-empty">A carregar séries…</div></div></section>
+        <section class="workspace-panel"><p class="eyebrow">PRÓXIMAS ÁREAS</p><h3>Ferramentas do projeto</h3><div class="tool-list"><div><span>01</span><section><strong>Personagens</strong><small>Aparência, personalidade e voz consistente.</small></section><em>Em preparação</em></div><div><span>02</span><section><strong>Cenários</strong><small>Locais e referências visuais da série.</small></section><em>Em preparação</em></div><div><span>03</span><section><strong>Episódios e cenas</strong><small>Guiões, diálogos e sequência de cenas.</small></section><em>Em preparação</em></div><div><span>04</span><section><strong>Biblioteca de mídia</strong><small>Imagens, vídeos, áudios e ficheiros.</small></section><em>Em preparação</em></div><div><span>05</span><section><strong>Produção e checkpoints</strong><small>Progresso guardado para retomar o trabalho.</small></section><em>Em preparação</em></div></div></section>
       </div>
     </section>
-
     <footer>AI Video Studio <span>•</span> Projeto independente</footer>
   </main>
+  <dialog id="project-dialog" class="modal"><form id="project-form"><div class="modal-heading"><div><p class="eyebrow">NOVO TRABALHO</p><h2>Criar projeto</h2></div><button class="icon-button" id="close-project-dialog" type="button" aria-label="Fechar">×</button></div><label>Nome do projeto<input name="title" maxlength="160" required placeholder="Ex.: A Quinta Musical"></label><label>Descrição<textarea name="description" rows="3" maxlength="2000" placeholder="Conta brevemente o que pretendes criar."></textarea></label><label>Modo de produção<select name="mode" id="new-project-mode"><option value="ai">Totalmente IA</option><option value="hybrid">Híbrido</option></select></label><button class="button button-primary submit-button" type="submit">Criar projeto</button></form></dialog>
+  <dialog id="series-dialog" class="modal"><form id="series-form"><div class="modal-heading"><div><p class="eyebrow">NOVO CONTEÚDO</p><h2>Criar série</h2></div><button class="icon-button" id="close-series-dialog" type="button" aria-label="Fechar">×</button></div><label>Nome da série<input name="title" maxlength="160" required placeholder="Nome da série"></label><label>Género<input name="genre" maxlength="120" placeholder="Infantil, romance, ficção, finanças…"></label><label>Descrição<textarea name="description" rows="3" placeholder="Resumo da série."></textarea></label><label>Estilo visual<input name="style" maxlength="200" placeholder="Ex.: animação 3D colorida"></label><button class="button button-primary submit-button" type="submit">Guardar série</button></form></dialog>
   <script src="/app.js" defer></script>
 </body>
 </html>
