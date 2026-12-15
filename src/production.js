@@ -172,14 +172,14 @@ async function refreshShotstack(env,job){
       const type=(downloaded.headers.get("content-type")||"video/mp4").split(";")[0];
       const length=Number(downloaded.headers.get("content-length")||0);
       if(length>200*1024*1024)throw fail("O MP4 excede 200 MB e ficou disponível no link temporário do fornecedor.",413);
-      const bytes=await downloaded.arrayBuffer();
-      if(bytes.byteLength>200*1024*1024)throw fail("O MP4 excede 200 MB e ficou disponível no link temporário do fornecedor.",413);
+      const size=Number(downloaded.headers.get("content-length")||0);
+      if(size>200*1024*1024)throw fail("O MP4 excede 200 MB e ficou disponível no link temporário do fornecedor.",413);
       const assetId=id(),key="media/"+job.project_id+"/"+assetId;
       await env.DB.prepare("CREATE TABLE IF NOT EXISTS media_files (id TEXT PRIMARY KEY,project_id TEXT NOT NULL,owner_type TEXT NOT NULL,owner_id TEXT NOT NULL,asset_type TEXT NOT NULL,file_name TEXT NOT NULL,storage_key TEXT NOT NULL UNIQUE,content_type TEXT NOT NULL,file_size INTEGER NOT NULL,metadata TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP,updated_at TEXT DEFAULT CURRENT_TIMESTAMP,deleted_at TEXT)").run();
       await env.DB.prepare("CREATE TABLE IF NOT EXISTS media_attachments (id TEXT PRIMARY KEY,media_id TEXT NOT NULL,owner_type TEXT NOT NULL,owner_id TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP,UNIQUE(media_id,owner_type,owner_id))").run();
-      await env.MEDIA_BUCKET.put(key,bytes,{httpMetadata:{contentType:type,cacheControl:"private, no-store"}});
+      await env.MEDIA_BUCKET.put(key,downloaded.body,{httpMetadata:{contentType:type,cacheControl:"private, no-store"}});
       await env.DB.prepare("INSERT INTO media_files (id,project_id,owner_type,owner_id,asset_type,file_name,storage_key,content_type,file_size,metadata) VALUES (?,?,?,?,?,?,?,?,?,?)")
-        .bind(assetId,job.project_id,job.episode_id?"episode":"project",job.episode_id||job.project_id,"video","exportacao-"+job.id.slice(0,8)+".mp4",key,type,bytes.byteLength,JSON.stringify({generated:true,render_provider:"shotstack",job_id:job.id})).run();
+        .bind(assetId,job.project_id,job.episode_id?"episode":"project",job.episode_id||job.project_id,"video","exportacao-"+job.id.slice(0,8)+".mp4",key,type,size,JSON.stringify({generated:true,render_provider:"shotstack",job_id:job.id})).run();
       await env.DB.prepare("INSERT OR IGNORE INTO media_attachments (id,media_id,owner_type,owner_id) VALUES (?,?,?,?)").bind(id(),assetId,job.episode_id?"episode":"project",job.episode_id||job.project_id).run();
       await env.DB.prepare("UPDATE production_jobs SET asset_id=?,result_content_type=? WHERE id=?").bind(assetId,type,job.id).run();
       fresh=await env.DB.prepare("SELECT * FROM production_jobs WHERE id=?").bind(job.id).first();
@@ -253,7 +253,7 @@ export async function handleProduction(request,env,url){
       if(assetType==="video")asset.volume=track==="video"?1:0;
       tracks.get(track).push({asset,start:Math.max(0,Number(clip.start)||0),length:Math.max(.1,Number(clip.duration)||5),fit:"contain"});
     }
-    const ordered=[...tracks.entries()].sort((a,b)=>({image:0,overlay:1,video:2,voice:3,audio:4,music:5}[a[0]]??6)-({video:0,image:1,overlay:2,voice:3,audio:4,music:5}[b[0]]??6));
+    const ordered=[...tracks.entries()].sort((a,b)=>({video:0,image:1,overlay:2,voice:3,audio:4,music:5}[a[0]]??6)-({video:0,image:1,overlay:2,voice:3,audio:4,music:5}[b[0]]??6));
     const edit={timeline:{background:"#000000",tracks:ordered.map(([name,items])=>({clips:items.map(x=>({...x, ...(name==="voice"||name==="audio"||name==="music"?{asset:{...x.asset,volume:1}}:{})}))}))},output:{format:"mp4",resolution:body.resolution==="720p"?"720":"1080",aspectRatio:body.aspect_ratio==="9:16"?"9:16":"16:9",fps:body.fps===24?24:30}};
     const submitted=await submitShotstack(env,edit),jobId=id();
     await env.DB.prepare("INSERT INTO production_jobs (id,project_id,series_id,episode_id,mode,job_type,provider,model,status,prompt,input_json,output_json,provider_job_id,result_url,progress,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
