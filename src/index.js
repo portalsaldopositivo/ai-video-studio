@@ -1,3 +1,4 @@
+import { handleProduction } from "./production.js";
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data, null, 2), {
     status,
@@ -644,6 +645,7 @@ export default {
 
     if (url.pathname.startsWith("/api/")) {
       try {
+        if (url.pathname.startsWith("/api/production/")) return await handleProduction(request, env, url);
         if (url.pathname === "/api/media" || url.pathname.startsWith("/api/media/")) return await handleMedia(request, env, url);
         if (url.pathname === "/api/trash" || url.pathname.startsWith("/api/trash/")) return await handleTrash(request, env, url);
         if (url.pathname.startsWith("/api/reset/")) return await handleReset(request, env, url);
