@@ -5,6 +5,10 @@ const stamp=()=>new Date().toISOString();
 const parse=(v,fallback={})=>{try{return typeof v==="string"?JSON.parse(v):v??fallback}catch{return fallback}};
 async function ensure(db){
   for(const table of ["characters","locations","episodes","scenes"]){const cols=await db.prepare("PRAGMA table_info("+table+")").all();if((cols.results||[]).length&&!(cols.results||[]).some(x=>x.name==="deleted_at"))await db.prepare("ALTER TABLE "+table+" ADD COLUMN deleted_at TEXT").run();}
+  await db.prepare("CREATE TABLE IF NOT EXISTS scene_characters (id TEXT PRIMARY KEY,scene_id TEXT NOT NULL,character_id TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP,UNIQUE(scene_id,character_id))").run();
+  await db.prepare("CREATE TABLE IF NOT EXISTS scene_locations (id TEXT PRIMARY KEY,scene_id TEXT NOT NULL,location_id TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP,UNIQUE(scene_id,location_id))").run();
+  await db.prepare("CREATE TABLE IF NOT EXISTS episode_characters (id TEXT PRIMARY KEY,episode_id TEXT NOT NULL,character_id TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP,UNIQUE(episode_id,character_id))").run();
+  await db.prepare("CREATE TABLE IF NOT EXISTS episode_locations (id TEXT PRIMARY KEY,episode_id TEXT NOT NULL,location_id TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP,UNIQUE(episode_id,location_id))").run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS production_jobs (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, series_id TEXT, episode_id TEXT, scene_id TEXT,
     mode TEXT NOT NULL, job_type TEXT NOT NULL, provider TEXT, model TEXT, status TEXT NOT NULL,
