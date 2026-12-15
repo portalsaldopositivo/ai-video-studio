@@ -131,6 +131,60 @@ async function refreshProvider(env,job){
   if(fresh?.status==="completed"&&fresh.result_url&&!fresh.asset_id&&env.MEDIA_BUCKET){try{await saveGeneratedAsset(env,fresh,fresh.result_url);}catch(error){await env.DB.prepare("UPDATE production_jobs SET error_message=?,updated_at=? WHERE id=?").bind("Resultado externo concluído; falhou a cópia para a Biblioteca de Mídia: "+error.message,stamp(),job.id).run();}}
   return await env.DB.prepare("SELECT * FROM production_jobs WHERE id=?").bind(job.id).first();
 }
+
+const b64url=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/,"");
+async function signedMediaUrl(request,env,assetId){
+  const secret=env.MEDIA_SIGNING_SECRET||env.STUDIO_ACCESS_PASSWORD;
+  if(!secret)throw fail("Define MEDIA_SIGNING_SECRET ou STUDIO_ACCESS_PASSWORD para permitir a montagem externa.",409);
+  const expires=Math.floor(Date.now()/1000)+3600;
+  const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+  const signature=b64url(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(assetId+"."+expires)));
+  return new URL("/media-public/"+encodeURIComponent(assetId)+"?expires="+expires+"&signature="+signature,request.url).toString();
+}
+async function submitShotstack(env,edit){
+  if(!env.SHOTSTACK_API_KEY)throw fail("Define SHOTSTACK_API_KEY nos Secrets da Cloudflare para exportar MP4.",409);
+  const version=env.SHOTSTACK_ENV==="stage"?"stage":"v1";
+  const response=await fetch("https://api.shotstack.io/edit/"+version+"/render",{method:"POST",headers:{"x-api-key":env.SHOTSTACK_API_KEY,"content-type":"application/json","accept":"application/json"},body:JSON.stringify(edit)});
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok)throw fail(data.message||data.error||"O serviço de montagem recusou o vídeo.",502);
+  return {id:data.response?.id||data.id,status:data.response?.status||"queued",raw:data};
+}
+async function refreshShotstack(env,job){
+  if(!env.SHOTSTACK_API_KEY||!job.provider_job_id)return job;
+  const version=env.SHOTSTACK_ENV==="stage"?"stage":"v1";
+  const response=await fetch("https://api.shotstack.io/edit/"+version+"/render/"+encodeURIComponent(job.provider_job_id),{headers:{"x-api-key":env.SHOTSTACK_API_KEY,"accept":"application/json"}});
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok)throw fail("Não foi possível consultar a exportação MP4.",502);
+  const info=data.response||data.data||{};
+  const rawStatus=String(info.status||"").toLowerCase();
+  const status=["done","completed"].includes(rawStatus)?"completed":["failed","cancelled"].includes(rawStatus)?"failed":["queued","rendering","saving","processing"].includes(rawStatus)?"processing":job.status;
+  const result=info.url||info.output?.url||job.result_url;
+  await env.DB.prepare("UPDATE production_jobs SET status=?,progress=?,result_url=COALESCE(?,result_url),output_json=?,error_message=?,updated_at=?,completed_at=? WHERE id=?")
+    .bind(status,status==="completed"?100:status==="processing"?60:job.progress,result,JSON.stringify(data),info.error||null,stamp(),status==="completed"?stamp():null,job.id).run();
+  let fresh=await env.DB.prepare("SELECT * FROM production_jobs WHERE id=?").bind(job.id).first();
+  if(status==="completed"&&result&&!fresh.asset_id&&env.MEDIA_BUCKET){
+    try{
+      const downloaded=await fetch(result);
+      if(!downloaded.ok)throw fail("A exportação terminou, mas o MP4 não pôde ser descarregado.",502);
+      const type=(downloaded.headers.get("content-type")||"video/mp4").split(";")[0];
+      const length=Number(downloaded.headers.get("content-length")||0);
+      if(length>200*1024*1024)throw fail("O MP4 excede 200 MB e ficou disponível no link temporário do fornecedor.",413);
+      const bytes=await downloaded.arrayBuffer();
+      if(bytes.byteLength>200*1024*1024)throw fail("O MP4 excede 200 MB e ficou disponível no link temporário do fornecedor.",413);
+      const assetId=id(),key="media/"+job.project_id+"/"+assetId;
+      await env.DB.prepare("CREATE TABLE IF NOT EXISTS media_files (id TEXT PRIMARY KEY,project_id TEXT NOT NULL,owner_type TEXT NOT NULL,owner_id TEXT NOT NULL,asset_type TEXT NOT NULL,file_name TEXT NOT NULL,storage_key TEXT NOT NULL UNIQUE,content_type TEXT NOT NULL,file_size INTEGER NOT NULL,metadata TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP,updated_at TEXT DEFAULT CURRENT_TIMESTAMP,deleted_at TEXT)").run();
+      await env.DB.prepare("CREATE TABLE IF NOT EXISTS media_attachments (id TEXT PRIMARY KEY,media_id TEXT NOT NULL,owner_type TEXT NOT NULL,owner_id TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP,UNIQUE(media_id,owner_type,owner_id))").run();
+      await env.MEDIA_BUCKET.put(key,bytes,{httpMetadata:{contentType:type,cacheControl:"private, no-store"}});
+      await env.DB.prepare("INSERT INTO media_files (id,project_id,owner_type,owner_id,asset_type,file_name,storage_key,content_type,file_size,metadata) VALUES (?,?,?,?,?,?,?,?,?,?)")
+        .bind(assetId,job.project_id,job.episode_id?"episode":"project",job.episode_id||job.project_id,"video","exportacao-"+job.id.slice(0,8)+".mp4",key,type,bytes.byteLength,JSON.stringify({generated:true,render_provider:"shotstack",job_id:job.id})).run();
+      await env.DB.prepare("INSERT OR IGNORE INTO media_attachments (id,media_id,owner_type,owner_id) VALUES (?,?,?,?)").bind(id(),assetId,job.episode_id?"episode":"project",job.episode_id||job.project_id).run();
+      await env.DB.prepare("UPDATE production_jobs SET asset_id=?,result_content_type=? WHERE id=?").bind(assetId,type,job.id).run();
+      fresh=await env.DB.prepare("SELECT * FROM production_jobs WHERE id=?").bind(job.id).first();
+    }catch(error){await env.DB.prepare("UPDATE production_jobs SET error_message=? WHERE id=?").bind("MP4 concluído no fornecedor; cópia para R2 pendente: "+error.message,job.id).run();}
+  }
+  return fresh;
+}
+
 export async function handleProduction(request,env,url){
   if(!env.DB)return json({error:"database_not_configured",message:"A base de dados não está configurada neste ambiente."},503);
   await ensure(env.DB);
@@ -176,6 +230,34 @@ export async function handleProduction(request,env,url){
     }
     return json({created,count:created.length,scenes:scenes.results.length,message:"Pipeline do episódio criado. Os pedidos sem fornecedor configurado ficaram guardados e podem ser retomados."},201);
   }
+  if(path==="/api/production/render"&&request.method==="POST"){
+    const body=await request.json().catch(()=>({}));
+    if(!body.project_id||!body.timeline_id)throw fail("Indica o projeto e a montagem.");
+    const project=await env.DB.prepare("SELECT id,mode FROM projects WHERE id=?").bind(body.project_id).first();
+    const timeline=await env.DB.prepare("SELECT * FROM hybrid_timelines WHERE id=? AND project_id=?").bind(body.timeline_id,body.project_id).first();
+    if(!project||!timeline)throw fail("Projeto ou montagem não encontrados.",404);
+    const clips=parse(timeline.clips_json,[]);
+    if(!clips.length)throw fail("A linha temporal está vazia.");
+    const tracks=new Map();
+    for(const clip of clips){
+      const media=await env.DB.prepare("SELECT id,asset_type,content_type FROM media_files WHERE id=? AND project_id=? AND deleted_at IS NULL").bind(clip.asset_id,body.project_id).first();
+      if(!media)throw fail("Um ficheiro da montagem já não está disponível.",404);
+      const url=await signedMediaUrl(request,env,media.id);
+      const track=String(clip.track||"video");
+      if(!tracks.has(track))tracks.set(track,[]);
+      const assetType=media.asset_type==="image"?"image":media.asset_type==="video"?"video":"audio";
+      const asset={type:assetType,src:url};
+      if(assetType==="video")asset.volume=track==="video"?1:0;
+      tracks.get(track).push({asset,start:Math.max(0,Number(clip.start)||0),length:Math.max(.1,Number(clip.duration)||5),fit:"contain"});
+    }
+    const ordered=[...tracks.entries()].sort((a,b)=>({video:0,image:1,overlay:2,voice:3,audio:4,music:5}[a[0]]??6)-({video:0,image:1,overlay:2,voice:3,audio:4,music:5}[b[0]]??6));
+    const edit={timeline:{background:"#000000",tracks:ordered.map(([name,items])=>({clips:items.map(x=>({...x, ...(name==="voice"||name==="audio"||name==="music"?{asset:{...x.asset,volume:1}}:{})}))}))},output:{format:"mp4",resolution:body.resolution==="720p"?"720":"1080",aspectRatio:body.aspect_ratio==="9:16"?"9:16":"16:9",fps:body.fps===24?24:30}};
+    const submitted=await submitShotstack(env,edit),jobId=id();
+    await env.DB.prepare("INSERT INTO production_jobs (id,project_id,series_id,episode_id,mode,job_type,provider,model,status,prompt,input_json,output_json,provider_job_id,result_url,progress,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(jobId,project.id,timeline.series_id||null,timeline.episode_id||null,project.mode,"assembly","shotstack",(env.SHOTSTACK_ENV==="stage"?"Shotstack Stage":"Shotstack"),submitted.status==="done"?"completed":"processing","Exportação MP4: "+timeline.title,JSON.stringify(edit),JSON.stringify(submitted.raw),submitted.id,null,0,stamp(),stamp()).run();
+    return json({job:await env.DB.prepare("SELECT * FROM production_jobs WHERE id=?").bind(jobId).first(),message:"Montagem enviada para renderização MP4."},201);
+  }
+
   if(path==="/api/production/jobs"&&request.method==="GET"){
     const project=url.searchParams.get("project_id");if(!project)throw fail("Indica project_id para consultar a fila.");
     const rows=await env.DB.prepare("SELECT * FROM production_jobs WHERE project_id=? ORDER BY created_at DESC").bind(project).all();
@@ -212,8 +294,8 @@ export async function handleProduction(request,env,url){
     if(!job)throw fail("Trabalho de produção não encontrado.",404);
     const action=jobMatch[2];
     if(request.method==="GET"&&!action){const steps=await env.DB.prepare("SELECT * FROM production_job_steps WHERE job_id=? ORDER BY rowid").bind(job.id).all();return json({job,steps:steps.results||[]});}
-    if(request.method==="POST"&&action==="refresh"){const updated=await refreshProvider(env,job);return json({job:updated});}
-    if(request.method==="POST"&&action==="resume"){
+    if(request.method==="POST"&&action==="refresh"){const updated=job.provider==="shotstack"?await refreshShotstack(env,job):await refreshProvider(env,job);return json({job:updated});}
+    if(request.method==="POST"&&action==="resume"){\n      if(job.provider==="shotstack"){const updated=await refreshShotstack(env,job);return json({job:updated,message:"Estado da exportação verificado."});}
       if(job.status==="completed")throw fail("Este trabalho já foi concluído.");
       if(job.status==="cancelled")throw fail("Este trabalho foi cancelado. Cria um novo pedido se quiseres voltar a produzir.");
       if(job.status==="processing"||job.status==="queued"||job.status==="starting")return json({job,message:"O trabalho já está em execução."});
