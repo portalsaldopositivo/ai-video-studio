@@ -75,7 +75,7 @@ async function refreshProvider(env,job){
     const status=rawStatus==="COMPLETED"?"completed":rawStatus==="FAILED"?"failed":rawStatus==="IN_PROGRESS"?"processing":job.status;
     let result=job.result_url;
     if(status==="completed"&&job.status_url){
-      const resultUrl=job.status_url.replace(/\/status(?:\?.*)?$/,"");
+      const resultUrl=job.result_url;
       const rr=await fetch(resultUrl,{headers:{"Authorization":"Key "+env.FAL_KEY}});
       const rd=await rr.json().catch(()=>({}));
       result=rd.video?.url||rd.url||rd.output?.url||result;
