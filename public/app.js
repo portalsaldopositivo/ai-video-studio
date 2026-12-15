@@ -1,6 +1,6 @@
 (() => {
   const $ = (s, root=document) => root.querySelector(s);
-  const state = { projects: [], currentProject: null, series: [] };
+  const state = { projects: [], currentProject: null, series: [], activeMode: null, sourceView: "home" };
   const status = $("#notice");
   const projectList = $("#project-list");
   const workspace = $("#project-workspace");
@@ -8,7 +8,7 @@
   const seriesForm = $("#series-form");
 
   function notify(message, type="info") {
-    status.textContent = message;
+    status.querySelector("span").textContent = message;
     status.dataset.type = type;
     status.hidden = false;
   }
@@ -26,19 +26,33 @@
     return data;
   }
   function modeName(mode) { return mode === "hybrid" ? "Híbrido" : "Totalmente IA"; }
-  function renderProjects() {
-    if (!state.projects.length) {
-      projectList.innerHTML = '<div class="empty-state"><span class="empty-icon">▤</span><strong>Ainda não tens projetos</strong><p>Cria o primeiro projeto para começar a desenvolver a tua produção.</p></div>';
+  function renderProjectCards(target, projects, sourceView) {
+    if (!projects.length) {
+      target.innerHTML = '<div class="empty-state"><span class="empty-icon">▤</span><strong>Ainda não tens projetos neste estúdio</strong><p>Cria o primeiro projeto para começar.</p></div>';
       return;
     }
-    projectList.innerHTML = state.projects.map(p => `
-      <article class="project-card">
-        <div class="project-card-top"><span class="project-mode">${modeName(p.mode)}</span><span class="project-status">${escapeText(p.status || "draft")}</span></div>
-        <h3>${escapeText(p.title)}</h3>
-        <p>${escapeText(p.description || "Sem descrição.")}</p>
-        <button class="button button-secondary open-project" data-id="${escapeText(p.id)}">Abrir projeto <span>→</span></button>
-      </article>`).join("");
-    projectList.querySelectorAll(".open-project").forEach(btn => btn.addEventListener("click", () => openProject(btn.dataset.id)));
+    target.innerHTML = projects.map(p => '<article class="project-card"><div class="project-card-top"><span class="project-mode">' + modeName(p.mode) + '</span><span class="project-status">' + escapeText(p.status || "draft") + '</span></div><h3>' + escapeText(p.title) + '</h3><p>' + escapeText(p.description || "Sem descrição.") + '</p><button class="button button-secondary open-project" data-id="' + escapeText(p.id) + '">Abrir projeto <span>→</span></button></article>').join("");
+    target.querySelectorAll(".open-project").forEach(btn => btn.addEventListener("click", () => { state.sourceView = sourceView; openProject(btn.dataset.id); }));
+  }
+  function renderProjects() { renderProjectCards(projectList, state.projects, "home"); }
+  function renderModeProjects() {
+    renderProjectCards($("#mode-project-list"), state.projects.filter(p => p.mode === state.activeMode), "studio");
+  }
+  function showHome() {
+    state.activeMode = null;
+    $(".hero").hidden = false; $(".mode-grid").hidden = false;
+    $("#home-projects").hidden = false; $("#studio-page").hidden = true;
+    workspace.hidden = true; $("#workspace-placeholder").hidden = false;
+  }
+  function openStudio(mode) {
+    state.activeMode = mode; state.sourceView = "studio";
+    $(".hero").hidden = true; $(".mode-grid").hidden = true;
+    $("#home-projects").hidden = true; $("#workspace-placeholder").hidden = true;
+    workspace.hidden = true; $("#studio-page").hidden = false;
+    $("#studio-title").textContent = mode === "ai" ? "Estúdio totalmente IA" : "Estúdio híbrido";
+    $("#studio-eyebrow").textContent = mode === "ai" ? "CRIAÇÃO COM INTELIGÊNCIA ARTIFICIAL" : "CRIAÇÃO E EDIÇÃO HÍBRIDA";
+    $("#studio-description").textContent = mode === "ai" ? "Cria séries e vídeos a partir de ideias e livros, com personagens, cenários, episódios, diálogos, vozes e música." : "Combina os teus próprios ficheiros com ferramentas de IA: imagens, vídeos, narração, música, legendas e montagem.";
+    renderModeProjects(); $("#studio-page").scrollIntoView({behavior:"smooth",block:"start"});
   }
   async function loadProjects() {
     const data = await api("/api/projects");
@@ -58,7 +72,7 @@
       projectForm.reset();
       $("#project-dialog").close();
       await loadProjects();
-      if (project?.id) await openProject(project.id);
+      if (project?.id) { state.sourceView = state.activeMode ? "studio" : "home"; await openProject(project.id); }
       notify("Projeto criado e guardado na base de dados.", "success");
     } catch (error) { notify(error.message, "error"); }
     finally { submit.disabled = false; submit.textContent = "Criar projeto"; }
@@ -103,13 +117,13 @@
       notify("Série guardada com sucesso.", "success");
     } catch (error) { notify(error.message, "error"); }
   }
-  $("#new-project").addEventListener("click", () => $("#project-dialog").showModal());
+  $("#new-project").addEventListener("click", () => { state.activeMode = null; $("#new-project-mode").value = "ai"; $("#project-dialog").showModal(); });
   $("#close-project-dialog").addEventListener("click", () => $("#project-dialog").close());
   $("#new-series").addEventListener("click", () => $("#series-dialog").showModal());
   $("#close-series-dialog").addEventListener("click", () => $("#series-dialog").close());
   projectForm.addEventListener("submit", createProject);
   seriesForm.addEventListener("submit", createSeries);
-  $("#back-to-projects").addEventListener("click", () => { workspace.hidden = true; $("#workspace-placeholder").hidden = false; });
+  $("#back-to-projects").addEventListener("click", () => { if (state.sourceView === "studio" && state.activeMode) openStudio(state.activeMode); else showHome(); });\n  $("#studio-back-home").addEventListener("click", showHome);\n  $("#studio-new-project").addEventListener("click", () => { $("#new-project-mode").value = state.activeMode || "ai"; $("#project-dialog").showModal(); });
   const refreshButton = $("#refresh-projects");
   if (refreshButton) refreshButton.addEventListener("click", async () => { try { await loadProjects(); notify("Lista de projetos atualizada.", "success"); } catch(e) { notify(e.message,"error"); } });
   $("#dismiss-notice").addEventListener("click", hideNotice);
