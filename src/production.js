@@ -23,6 +23,7 @@ async function ensure(db){
     file_type TEXT NOT NULL, content_text TEXT NOT NULL, metadata_json TEXT NOT NULL DEFAULT '{}',
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
   )`).run();
+  await db.prepare("CREATE TABLE IF NOT EXISTS hybrid_timelines (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, series_id TEXT, episode_id TEXT, title TEXT NOT NULL, clips_json TEXT NOT NULL DEFAULT '[]', settings_json TEXT NOT NULL DEFAULT '{}', updated_at TEXT DEFAULT CURRENT_TIMESTAMP, created_at TEXT DEFAULT CURRENT_TIMESTAMP)").run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS production_checkpoints_v2 (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, series_id TEXT, episode_id TEXT, scene_id TEXT,
     job_id TEXT, checkpoint_name TEXT NOT NULL, state_json TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP
@@ -158,6 +159,35 @@ export async function handleProduction(request,env,url){
     return json({import:item});
   }
   if(importMatch&&request.method==="DELETE"){await env.DB.prepare("DELETE FROM project_imports WHERE id=?").bind(importMatch[1]).run();return json({deleted:true});}
+  if(path==="/api/production/timelines"&&request.method==="GET"){
+    const project=url.searchParams.get("project_id");if(!project)throw fail("Indica project_id.");
+    const rows=await env.DB.prepare("SELECT * FROM hybrid_timelines WHERE project_id=? ORDER BY updated_at DESC").bind(project).all();
+    return json({timelines:(rows.results||[]).map(x=>({...x,clips:parse(x.clips_json,[]),settings:parse(x.settings_json)}))});
+  }
+  if(path==="/api/production/timelines"&&request.method==="POST"){
+    const body=await request.json().catch(()=>({}));
+    if(!body.project_id||!body.title)throw fail("Indica o projeto e o nome da montagem.");
+    if(!Array.isArray(body.clips)||body.clips.length>300)throw fail("A montagem deve conter uma lista válida de até 300 elementos.");
+    const project=await env.DB.prepare("SELECT id,mode FROM projects WHERE id=?").bind(body.project_id).first();
+    if(!project||project.mode!=="hybrid")throw fail("A linha temporal só está disponível em projetos híbridos.",409);
+    const mediaTable=await env.DB.prepare('SELECT name FROM sqlite_master WHERE type="table" AND name="media_files"').first();
+    if(body.clips.length&&!mediaTable)throw fail("A Biblioteca de Mídia ainda não está inicializada. Abre primeiro a biblioteca e carrega ficheiros.");
+    for(const clip of body.clips){
+      if(!clip.asset_id)throw fail("Cada elemento da linha temporal deve estar associado a um ficheiro da Biblioteca de Mídia.");
+      const asset=await env.DB.prepare("SELECT id FROM media_files WHERE id=? AND project_id=? AND deleted_at IS NULL").bind(clip.asset_id,body.project_id).first();
+      if(!asset)throw fail("Um dos ficheiros selecionados não pertence a este projeto ou está na Lixeira.",404);
+    }
+    const timelineId=body.id||id();
+    const existing=await env.DB.prepare("SELECT id FROM hybrid_timelines WHERE id=? AND project_id=?").bind(timelineId,body.project_id).first();
+    if(existing){
+      await env.DB.prepare("UPDATE hybrid_timelines SET title=?,series_id=?,episode_id=?,clips_json=?,settings_json=?,updated_at=? WHERE id=?").bind(String(body.title).slice(0,160),body.series_id||null,body.episode_id||null,JSON.stringify(body.clips),JSON.stringify(body.settings||{}),stamp(),timelineId).run();
+    }else{
+      await env.DB.prepare("INSERT INTO hybrid_timelines (id,project_id,series_id,episode_id,title,clips_json,settings_json) VALUES (?,?,?,?,?,?,?)").bind(timelineId,body.project_id,body.series_id||null,body.episode_id||null,String(body.title).slice(0,160),JSON.stringify(body.clips),JSON.stringify(body.settings||{})).run();
+    }
+    return json({timeline:{id:timelineId,title:body.title,clips:body.clips,settings:body.settings||{}}},existing?200:201);
+  }
+  const timelineMatch=path.match(/^\\/api\\/production\\/timelines\\/([^/]+)$/);
+  if(timelineMatch&&request.method==="DELETE"){await env.DB.prepare("DELETE FROM hybrid_timelines WHERE id=?").bind(timelineMatch[1]).run();return json({deleted:true});}
   if(path==="/api/production/checkpoints"&&request.method==="GET"){
     const project=url.searchParams.get("project_id");if(!project)throw fail("Indica project_id.");
     const rows=await env.DB.prepare("SELECT * FROM production_checkpoints_v2 WHERE project_id=? ORDER BY created_at DESC").bind(project).all();return json({checkpoints:(rows.results||[]).map(x=>({...x,state_json:parse(x.state_json)}))});
