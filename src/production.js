@@ -29,30 +29,47 @@ async function ensure(db){
     job_id TEXT, checkpoint_name TEXT NOT NULL, state_json TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP
   )`).run();
 }
-function providers(env){
-  return {
-    replicate:{configured:!!(env.REPLICATE_API_TOKEN&&env.REPLICATE_VIDEO_MODEL),model:env.REPLICATE_VIDEO_MODEL||null,capability:"video"},
-    fal:{configured:!!(env.FAL_KEY&&env.FAL_VIDEO_MODEL),model:env.FAL_VIDEO_MODEL||null,capability:"video"}
-  };
+function providerModel(env,provider,type){
+  const upper=String(type||"video").toUpperCase();
+  if(provider==="replicate")return env["REPLICATE_"+upper+"_MODEL"]||(type==="video"?env.REPLICATE_VIDEO_MODEL:null);
+  if(provider==="fal")return env["FAL_"+upper+"_MODEL"]||(type==="video"?env.FAL_VIDEO_MODEL:null);
+  return null;
 }
-async function startProvider(env,provider,input){
+function providers(env){
+  const result={};
+  for(const type of ["video","image","voice","music"]){
+    result[type]={
+      replicate:{configured:!!(env.REPLICATE_API_TOKEN&&providerModel(env,"replicate",type)),model:providerModel(env,"replicate",type),capability:type},
+      fal:{configured:!!(env.FAL_KEY&&providerModel(env,"fal",type)),model:providerModel(env,"fal",type),capability:type}
+    };
+  }
+  result.replicate={configured:!!(env.REPLICATE_API_TOKEN&&providerModel(env,"replicate","video")),model:providerModel(env,"replicate","video"),capability:"video"};
+  result.fal={configured:!!(env.FAL_KEY&&providerModel(env,"fal","video")),model:providerModel(env,"fal","video"),capability:"video"};
+  return result;
+}
+const findOutputUrl=value=>{
+  if(typeof value==="string"&&/^https?:\\/\\//i.test(value))return value;
+  if(Array.isArray(value)){for(const item of value){const found=findOutputUrl(item);if(found)return found;}}
+  if(value&&typeof value==="object"){for(const key of ["url","video_url","image_url","audio_url","download_url"]){const found=findOutputUrl(value[key]);if(found)return found;}for(const key of ["video","image","audio","output","result","data"]){const found=findOutputUrl(value[key]);if(found)return found;}}
+  return null;
+};
+async function startProvider(env,provider,input,type="video"){
+  const model=providerModel(env,provider,type);
   if(provider==="replicate"){
-    if(!env.REPLICATE_API_TOKEN||!env.REPLICATE_VIDEO_MODEL)throw fail("O Replicate ainda não está configurado. Define REPLICATE_API_TOKEN e REPLICATE_VIDEO_MODEL nos Secrets/Variables da Cloudflare.",409);
-    const model=String(env.REPLICATE_VIDEO_MODEL);
+    if(!env.REPLICATE_API_TOKEN||!model)throw fail("Replicate não está configurado para "+type+". Define REPLICATE_API_TOKEN e REPLICATE_"+type.toUpperCase()+"_MODEL nos Secrets/Variables da Cloudflare.",409);
     const response=await fetch("https://api.replicate.com/v1/models/"+model+"/predictions",{method:"POST",headers:{"Authorization":"Bearer "+env.REPLICATE_API_TOKEN,"Content-Type":"application/json","Prefer":"wait=1"},body:JSON.stringify({input})});
     const data=await response.json().catch(()=>({}));
     if(!response.ok)throw fail(data.detail||data.title||"O Replicate recusou o pedido de geração.",502);
-    return {model,provider_job_id:data.id||null,status_url:data.urls?.get||null,result_url:Array.isArray(data.output)?data.output[0]:(typeof data.output==="string"?data.output:null),provider_status:data.status||"starting",raw:data};
+    return {model,provider_job_id:data.id||null,status_url:data.urls?.get||null,result_url:findOutputUrl(data.output),provider_status:data.status||"starting",raw:data};
   }
   if(provider==="fal"){
-    if(!env.FAL_KEY||!env.FAL_VIDEO_MODEL)throw fail("O fal.ai ainda não está configurado. Define FAL_KEY e FAL_VIDEO_MODEL nos Secrets/Variables da Cloudflare.",409);
-    const model=String(env.FAL_VIDEO_MODEL);
+    if(!env.FAL_KEY||!model)throw fail("fal.ai não está configurado para "+type+". Define FAL_KEY e FAL_"+type.toUpperCase()+"_MODEL nos Secrets/Variables da Cloudflare.",409);
     const response=await fetch("https://queue.fal.run/"+model,{method:"POST",headers:{"Authorization":"Key "+env.FAL_KEY,"Content-Type":"application/json"},body:JSON.stringify(input)});
     const data=await response.json().catch(()=>({}));
     if(!response.ok)throw fail(data.detail||data.message||"O fal.ai recusou o pedido de geração.",502);
     return {model,provider_job_id:data.request_id||null,status_url:data.status_url||null,result_url:data.response_url||null,provider_status:"queued",raw:data};
   }
-  throw fail("Escolhe um fornecedor de vídeo suportado e configurado: Replicate ou fal.ai.");
+  throw fail("Escolhe Replicate ou fal.ai como fornecedor.");
 }
 async function refreshProvider(env,job){
   if(!job.provider_job_id)return job;
@@ -62,7 +79,7 @@ async function refreshProvider(env,job){
     response=await fetch("https://api.replicate.com/v1/predictions/"+job.provider_job_id,{headers:{"Authorization":"Bearer "+env.REPLICATE_API_TOKEN}});
     data=await response.json().catch(()=>({}));
     if(!response.ok)throw fail("Não foi possível consultar o estado no Replicate.",502);
-    const result=Array.isArray(data.output)?data.output[0]:(typeof data.output==="string"?data.output:null);
+    const result=findOutputUrl(data.output);
     const status=data.status==="succeeded"?"completed":data.status==="failed"||data.status==="canceled"?"failed":data.status==="starting"||data.status==="processing"?"processing":job.status;
     await env.DB.prepare("UPDATE production_jobs SET status=?,progress=?,result_url=COALESCE(?,result_url),output_json=?,error_message=?,updated_at=?,completed_at=? WHERE id=?")
       .bind(status,status==="completed"?100:status==="processing"?50:job.progress,result,JSON.stringify(data),data.error||null,stamp(),status==="completed"?stamp():null,job.id).run();
@@ -78,7 +95,7 @@ async function refreshProvider(env,job){
       const resultUrl=job.result_url;
       const rr=await fetch(resultUrl,{headers:{"Authorization":"Key "+env.FAL_KEY}});
       const rd=await rr.json().catch(()=>({}));
-      result=rd.video?.url||rd.url||rd.output?.url||result;
+      result=findOutputUrl(rd)||result;
       data.result=rd;
     }
     await env.DB.prepare("UPDATE production_jobs SET status=?,progress=?,result_url=COALESCE(?,result_url),output_json=?,error_message=?,updated_at=?,completed_at=? WHERE id=?")
@@ -109,8 +126,8 @@ export async function handleProduction(request,env,url){
     const input=body.input&&typeof body.input==="object"?body.input:{prompt:String(body.prompt||"")};
     if(!input.prompt&&!["assembly"].includes(type))throw fail("É necessário indicar uma descrição/prompt para a produção.");
     let status="draft",providerInfo={};
-    if(type==="video"&&(provider==="replicate"||provider==="fal")){
-      try{providerInfo=await startProvider(env,provider,input);status=providerInfo.provider_status==="succeeded"?"completed":providerInfo.provider_status==="failed"?"failed":"processing";}
+    if(["video","image","voice","music"].includes(type)&&(provider==="replicate"||provider==="fal")){
+      try{providerInfo=await startProvider(env,provider,input,type);status=providerInfo.provider_status==="succeeded"?"completed":providerInfo.provider_status==="failed"?"failed":"processing";}
       catch(error){if(error.status===409)status="waiting_provider";else throw error;}
     }else if(type!=="assembly"){status="waiting_provider";}
     await env.DB.prepare(`INSERT INTO production_jobs (id,project_id,series_id,episode_id,scene_id,mode,job_type,provider,model,status,prompt,input_json,output_json,provider_job_id,status_url,result_url,error_message,progress,created_at,updated_at,completed_at)
@@ -131,9 +148,9 @@ export async function handleProduction(request,env,url){
       if(job.status==="completed")throw fail("Este trabalho já foi concluído.");
       if(job.status==="cancelled")throw fail("Este trabalho foi cancelado. Cria um novo pedido se quiseres voltar a produzir.");
       if(job.status==="processing"||job.status==="queued"||job.status==="starting")return json({job,message:"O trabalho já está em execução."});
-      if(job.status==="waiting_provider"&&job.job_type==="video"&&job.provider){
+      if(job.status==="waiting_provider"&&["video","image","voice","music"].includes(job.job_type)&&job.provider){
         const input=parse(job.input_json,{prompt:job.prompt});
-        const started=await startProvider(env,job.provider,input);
+        const started=await startProvider(env,job.provider,input,job.job_type);
         const nextStatus=started.provider_status==="succeeded"?"completed":started.provider_status==="failed"?"failed":"processing";
         await env.DB.prepare("UPDATE production_jobs SET model=?,status=?,provider_job_id=?,status_url=?,result_url=?,output_json=?,progress=?,updated_at=?,completed_at=? WHERE id=?")
           .bind(started.model||null,nextStatus,started.provider_job_id||null,started.status_url||null,started.result_url||null,JSON.stringify(started.raw||{}),nextStatus==="completed"?100:0,stamp(),nextStatus==="completed"?stamp():null,job.id).run();
