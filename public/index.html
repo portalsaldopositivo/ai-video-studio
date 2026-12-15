@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#101322">
   <meta name="description" content="AI Video Studio — estúdio independente para criar vídeos com IA e edição híbrida.">
   <title>AI Video Studio</title>
-  <link rel="stylesheet" href="/styles.css?v=3">
+  <link rel="stylesheet" href="/styles.css?v=4">
 </head>
 <body>
   <header class="topbar">
@@ -46,10 +46,22 @@
         <section class="workspace-panel"><p class="eyebrow">PRÓXIMAS ÁREAS</p><h3>Ferramentas do projeto</h3><div class="tool-list"><div><span>01</span><section><strong>Personagens</strong><small>Aparência, personalidade e voz consistente.</small></section><em>Em preparação</em></div><div><span>02</span><section><strong>Cenários</strong><small>Locais e referências visuais da série.</small></section><em>Em preparação</em></div><div><span>03</span><section><strong>Episódios e cenas</strong><small>Guiões, diálogos e sequência de cenas.</small></section><em>Em preparação</em></div><div><span>04</span><section><strong>Biblioteca de mídia</strong><small>Imagens, vídeos, áudios e ficheiros.</small></section><em>Em preparação</em></div><div><span>05</span><section><strong>Produção e checkpoints</strong><small>Progresso guardado para retomar o trabalho.</small></section><em>Em preparação</em></div></div></section>
       </div>
     </section>
-    <footer>AI Video Studio <span>•</span> Projeto independente</footer>
+    <section id="series-workspace" class="series-workspace" hidden>
+  <div class="workspace-heading">
+    <button id="back-to-project-workspace" class="text-button" type="button">← Voltar ao projeto</button>
+    <p class="eyebrow">SÉRIE EM PRODUÇÃO</p><h2 id="series-workspace-title"></h2><p id="series-workspace-description"></p>
+  </div>
+  <div class="management-grid">
+    <section class="workspace-panel"><div class="panel-heading"><div><p class="eyebrow">IDENTIDADE E CONTINUIDADE</p><h3>Personagens</h3></div><button id="new-character" class="button button-primary" type="button">＋ Personagem</button></div><div id="character-list" class="record-list"></div></section>
+    <section class="workspace-panel"><div class="panel-heading"><div><p class="eyebrow">UNIVERSO VISUAL</p><h3>Cenários</h3></div><button id="new-location" class="button button-primary" type="button">＋ Cenário</button></div><div id="location-list" class="record-list"></div></section>
+    <section class="workspace-panel full-panel"><div class="panel-heading"><div><p class="eyebrow">ESTRUTURA NARRATIVA</p><h3>Episódios</h3></div><button id="new-episode" class="button button-primary" type="button">＋ Episódio</button></div><div id="episode-list" class="record-list episode-grid"></div></section>
+  </div>
+</section>\n    <footer>AI Video Studio <span>•</span> Projeto independente</footer>
   </main>
   <dialog id="project-dialog" class="modal"><form id="project-form"><div class="modal-heading"><div><p class="eyebrow">NOVO TRABALHO</p><h2>Criar projeto</h2></div><button class="icon-button" id="close-project-dialog" type="button" aria-label="Fechar">×</button></div><label>Nome do projeto<input name="title" maxlength="160" required placeholder="Ex.: A Quinta Musical"></label><label>Descrição<textarea name="description" rows="3" maxlength="2000" placeholder="Conta brevemente o que pretendes criar."></textarea></label><label>Modo de produção<select name="mode" id="new-project-mode"><option value="ai">Totalmente IA</option><option value="hybrid">Híbrido</option></select></label><button class="button button-primary submit-button" type="submit">Criar projeto</button></form></dialog>
   <dialog id="series-dialog" class="modal"><form id="series-form"><div class="modal-heading"><div><p class="eyebrow">NOVO CONTEÚDO</p><h2>Criar série</h2></div><button class="icon-button" id="close-series-dialog" type="button" aria-label="Fechar">×</button></div><label>Nome da série<input name="title" maxlength="160" required placeholder="Nome da série"></label><label>Género<input name="genre" maxlength="120" placeholder="Infantil, romance, ficção, finanças…"></label><label>Descrição<textarea name="description" rows="3" placeholder="Resumo da série."></textarea></label><label>Estilo visual<input name="style" maxlength="200" placeholder="Ex.: animação 3D colorida"></label><button class="button button-primary submit-button" type="submit">Guardar série</button></form></dialog>
-  <script src="/app.js?v=3" defer></script>
+<dialog id="character-dialog" class="modal"><form id="character-form"><div class="modal-heading"><div><p class="eyebrow">CONTINUIDADE DA SÉRIE</p><h2>Nova personagem</h2></div><button class="icon-button" type="button" data-close="character-dialog">×</button></div><label>Nome<input name="name" maxlength="160" required></label><label>Aparência<textarea name="appearance" rows="3" placeholder="Características visuais para manter consistência."></textarea></label><label>Personalidade<textarea name="personality" rows="3"></textarea></label><label>Perfil de voz<textarea name="voice_profile" rows="2" placeholder="Tom, ritmo, sotaque, idade vocal…"></textarea></label><button class="button button-primary submit-button" type="submit">Guardar personagem</button></form></dialog>
+<dialog id="location-dialog" class="modal"><form id="location-form"><div class="modal-heading"><div><p class="eyebrow">UNIVERSO VISUAL</p><h2>Novo cenário</h2></div><button class="icon-button" type="button" data-close="location-dialog">×</button></div><label>Nome<input name="name" maxlength="160" required></label><label>Descrição<textarea name="description" rows="3"></textarea></label><label>Estilo visual<textarea name="visual_style" rows="2" placeholder="Cores, iluminação, arquitetura, ambiente…"></textarea></label><button class="button button-primary submit-button" type="submit">Guardar cenário</button></form></dialog>
+<dialog id="episode-dialog" class="modal"><form id="episode-form"><div class="modal-heading"><div><p class="eyebrow">ESTRUTURA NARRATIVA</p><h2>Novo episódio</h2></div><button class="icon-button" type="button" data-close="episode-dialog">×</button></div><label>Número do episódio<input name="episode_number" type="number" min="1" step="1" required></label><label>Título<input name="title" maxlength="160" required></label><label>Sinopse<textarea name="synopsis" rows="4"></textarea></label><button class="button button-primary submit-button" type="submit">Guardar episódio</button></form></dialog>\n  <script src="/app.js?v=4" defer></script>
 </body>
 </html>
