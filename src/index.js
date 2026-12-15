@@ -430,14 +430,12 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname.startsWith("/api/auth/")) return await handleAuth(request, env, url);
-    if (url.pathname !== "/api/health") {
+    if (url.pathname.startsWith("/api/") && url.pathname !== "/api/health") {
       if (!env.STUDIO_ACCESS_PASSWORD) {
-        if (url.pathname.startsWith("/api/")) return json({error:"not_configured",message:"Configura STUDIO_ACCESS_PASSWORD nos Secrets da Cloudflare."},503);
-        return new Response("Configura a senha privada do estúdio na Cloudflare.",{status:503,headers:{"content-type":"text/plain; charset=utf-8"}});
+        return json({error:"not_configured",message:"Configura STUDIO_ACCESS_PASSWORD nos Secrets da Cloudflare."},503);
       }
       if (!(await validSession(request,env.STUDIO_ACCESS_PASSWORD))) {
-        if (url.pathname.startsWith("/api/")) return json({error:"unauthorized",message:"Inicia sessão para continuar."},401);
-        return new Response("Acesso não autorizado.",{status:401,headers:{"content-type":"text/plain; charset=utf-8"}});
+        return json({error:"unauthorized",message:"Inicia sessão para continuar."},401);
       }
     }
 
