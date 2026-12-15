@@ -129,6 +129,7 @@
     $("#provider-fal").textContent=p.providers?.fal?.configured?"Ligado":"Não configurado";
     $("#production-provider").querySelectorAll('option[value="replicate"],option[value="fal"]').forEach(o=>{const key=o.value;o.disabled=false;o.textContent=(key==="fal"?"fal.ai":"Replicate")+(p.providers?.[key]?.configured?" — disponível":" — ainda não configurado");});
     $("#production-episode").innerHTML='<option value="">Projeto/série inteira</option>'+state.episodes.map(x=>'<option value="'+escapeText(x.id)+'">E'+escapeText(x.episode_number)+' — '+escapeText(x.title)+'</option>').join("");
+    refreshBatchEpisodeOptions();
     renderProductionJobs(j.jobs||[]);
     renderProductionImports(i.imports||[]);
     renderProductionCheckpoints(c.checkpoints||[]);
@@ -144,6 +145,28 @@
   }
   function renderProductionCheckpoints(items){
     $("#production-checkpoint-list").innerHTML=items.length?items.map(x=>'<div class="compact-item"><span><strong>'+escapeText(x.checkpoint_name)+'</strong><small>'+productionDate(x.created_at)+'</small></span><span class="field-hint">Guardado</span></div>').join(""):'<p class="mini-empty">Ainda não há checkpoints guardados.</p>';
+  }
+  async function submitProductionBatch(e){
+    e.preventDefault();
+    if(!state.currentProject||!state.currentSeries)return notify("Abre primeiro uma série do projeto.","error");
+    const form=e.currentTarget,episodeId=$("#batch-episode").value,provider=$("#batch-provider").value;
+    const types=[...form.querySelectorAll('input[name="types"]:checked')].map(x=>x.value);
+    if(!episodeId)return notify("Escolhe o episódio que queres produzir.","error");
+    if(!types.length)return notify("Seleciona pelo menos um tipo de conteúdo.","error");
+    const button=form.querySelector('[type="submit"]'),status=$("#production-batch-status");
+    button.disabled=true;status.textContent="A preparar os pedidos de produção para todas as cenas…";
+    try{
+      const result=await api("/api/production/batch",{method:"POST",body:JSON.stringify({project_id:state.currentProject.id,episode_id:episodeId,provider,types})});
+      status.textContent=result.message+" "+result.count+" trabalho(s) criado(s) para "+result.scenes+" cena(s).";
+      await loadProduction();notify("Produção automática iniciada. Consulta os estados na fila de produção.","success");
+    }catch(error){status.textContent=error.message;notify(error.message,"error");}
+    finally{button.disabled=false;}
+  }
+  function refreshBatchEpisodeOptions(){
+    const select=$("#batch-episode");if(!select)return;
+    const previous=select.value;
+    select.innerHTML='<option value="">Escolhe um episódio</option>'+state.episodes.map(x=>'<option value="'+escapeText(x.id)+'">E'+escapeText(x.episode_number)+' — '+escapeText(x.title)+'</option>').join("");
+    if(state.episodes.some(x=>x.id===previous))select.value=previous;
   }
   async function submitProductionJob(e){
     e.preventDefault();const form=e.currentTarget,fd=new FormData(form),type=String(fd.get("job_type")),provider=String(fd.get("provider")||""),episode=String(fd.get("episode_id")||""),prompt=String(fd.get("prompt")||"").trim();
@@ -290,6 +313,7 @@
   $("#ai-adapt-form").addEventListener("submit",submitAIAdaptation);
   $("#ai-adapt-file").addEventListener("change",async e=>{const file=e.target.files&&e.target.files[0];if(!file)return;if(file.size>2*1024*1024){notify("O ficheiro de texto não pode ultrapassar 2 MB.","error");e.target.value="";return;}try{const value=await file.text();$("#ai-adapt-form [name=source_text]").value=value;const title=$("#ai-adapt-form [name=title]");if(!title.value)title.value=file.name.replace(/\\.[^.]+$/,"");notify("Texto carregado. Revê o conteúdo antes de adaptar.","success");}catch(error){notify("Não foi possível ler este ficheiro.","error");}});
   $("#production-job-form").addEventListener("submit",submitProductionJob);
+  $("#production-batch-form").addEventListener("submit",submitProductionBatch);
   $("#refresh-production").addEventListener("click",()=>loadProduction().then(()=>notify("Centro de produção atualizado.","success")).catch(e=>notify(e.message,"error")));
   $("#save-production-import").addEventListener("click",saveProductionImport);
   $("#save-production-checkpoint").addEventListener("click",saveProductionCheckpoint);
