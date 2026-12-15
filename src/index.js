@@ -418,6 +418,8 @@ const handleMedia = async (request,env,url) => {
   requireDatabase(env);
   if(!env.MEDIA_BUCKET) throw Object.assign(new Error("O armazenamento R2 não está ligado neste ambiente."),{status:503});
   await ensureMediaTable(env);
+  await ensureSoftDelete(env);
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS media_attachments (id TEXT PRIMARY KEY, media_id TEXT NOT NULL, owner_type TEXT NOT NULL, owner_id TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(media_id,owner_type,owner_id))").run();
   const parts=url.pathname.split("/").filter(Boolean);
   if(url.pathname==="/api/media/upload" && request.method==="POST"){
     const {form,file,type,kind}=await readMediaForm(request);
@@ -431,6 +433,7 @@ const handleMedia = async (request,env,url) => {
     try{
       await env.DB.prepare("INSERT INTO media_files (id,project_id,owner_type,owner_id,asset_type,file_name,storage_key,content_type,file_size,metadata) VALUES (?,?,?,?,?,?,?,?,?,?)")
         .bind(id,projectId,ownerType,ownerId,kind,fileName,key,type,file.size,JSON.stringify({lastModified:file.lastModified||null})).run();
+      await env.DB.prepare("INSERT OR IGNORE INTO media_attachments (id,media_id,owner_type,owner_id) VALUES (?,?,?,?)").bind(crypto.randomUUID(),id,ownerType,ownerId).run();
     }catch(error){await env.MEDIA_BUCKET.delete(key);throw error;}
     return json({media:{id,project_id:projectId,owner_type:ownerType,owner_id:ownerId,asset_type:kind,file_name:fileName,content_type:type,file_size:file.size,created_at:new Date().toISOString()}},201);
   }
@@ -442,7 +445,7 @@ const handleMedia = async (request,env,url) => {
     const clauses=["project_id = ?","deleted_at IS NULL"], values=[projectId];
     if(kind && ["image","video","audio"].includes(kind)){clauses.push("asset_type = ?");values.push(kind);}
     if(ownerType){clauses.push("owner_type = ?");values.push(ownerType);}
-    const {results}=await env.DB.prepare("SELECT id,project_id,owner_type,owner_id,asset_type,file_name,content_type,file_size,created_at,updated_at FROM media_files WHERE "+clauses.join(" AND ")+" ORDER BY created_at DESC").bind(...values).all();
+    const {results}=await env.DB.prepare("SELECT m.id,m.project_id,m.owner_type,m.owner_id,m.asset_type,m.file_name,m.content_type,m.file_size,m.created_at,m.updated_at,(SELECT COUNT(*) FROM media_attachments a WHERE a.media_id=m.id) AS attachment_count FROM media_files m WHERE "+clauses.join(" AND ")+" ORDER BY m.created_at DESC").bind(...values).all();
     return json({media:results||[],max_file_size:MEDIA_MAX_BYTES});
   }
   if(url.pathname==="/api/media/trash" && request.method==="GET"){
@@ -451,7 +454,17 @@ const handleMedia = async (request,env,url) => {
     const {results}=await env.DB.prepare("SELECT id,project_id,owner_type,owner_id,asset_type,file_name,content_type,file_size,deleted_at FROM media_files WHERE project_id=? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC").bind(projectId).all();
     return json({media:results||[]});
   }
-    const fileMatch=url.pathname.match(/^\/api\/media\/([^/]+)\/file$/);
+    const attachMatch=url.pathname.match(/^\/api\/media\/([^/]+)\/attach$/);
+  if(attachMatch && request.method==="POST"){
+    const body=await readJson(request,4096);
+    const ownerType=cleanText(body.owner_type,"owner_type",30,true), ownerId=cleanText(body.owner_id,"owner_id",80,true);
+    const item=await env.DB.prepare("SELECT id,project_id FROM media_files WHERE id=? AND deleted_at IS NULL").bind(attachMatch[1]).first();
+    if(!item)return json({error:"not_found",message:"Ficheiro não encontrado."},404);
+    await validateMediaOwner(env,item.project_id,ownerType,ownerId);
+    await env.DB.prepare("INSERT OR IGNORE INTO media_attachments (id,media_id,owner_type,owner_id) VALUES (?,?,?,?)").bind(crypto.randomUUID(),item.id,ownerType,ownerId).run();
+    return json({attached:true,media_id:item.id,owner_type:ownerType,owner_id:ownerId});
+  }
+  const fileMatch=url.pathname.match(/^\/api\/media\/([^/]+)\/file$/);
   if(fileMatch && request.method==="GET"){
     const item=await env.DB.prepare("SELECT * FROM media_files WHERE id=? AND deleted_at IS NULL").bind(fileMatch[1]).first();
     if(!item) return json({error:"not_found",message:"Ficheiro não encontrado."},404);
