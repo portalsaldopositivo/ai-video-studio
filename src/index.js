@@ -580,9 +580,30 @@ const handleAuth = async (request, env, url) => {
   return json({error:"not_found",message:"Endpoint não encontrado."},404);
 };
 
+async function servePublicMedia(request,env,url){
+  const match=url.pathname.match(/^\/media-public\/([^/]+)$/);
+  if(!match||request.method!=="GET")return new Response("Not found",{status:404});
+  const secret=env.MEDIA_SIGNING_SECRET||env.STUDIO_ACCESS_PASSWORD;
+  const expires=Number(url.searchParams.get("expires")||0),signature=url.searchParams.get("signature")||"";
+  const now=Math.floor(Date.now()/1000);
+  if(!secret||!Number.isInteger(expires)||expires<now||expires>now+3700)return new Response("Link expired",{status:403});
+  const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["verify"]);
+  let raw=signature.replace(/-/g,"+").replace(/_/g,"/");
+  raw+="=".repeat((4-raw.length%4)%4);
+  let sig;try{sig=Uint8Array.from(atob(raw),c=>c.charCodeAt(0));}catch{return new Response("Forbidden",{status:403});}
+  const valid=await crypto.subtle.verify("HMAC",key,sig,new TextEncoder().encode(decodeURIComponent(match[1])+"."+expires));
+  if(!valid||!env.DB||!env.MEDIA_BUCKET)return new Response("Forbidden",{status:403});
+  const item=await env.DB.prepare("SELECT * FROM media_files WHERE id=? AND deleted_at IS NULL").bind(decodeURIComponent(match[1])).first();
+  if(!item)return new Response("Not found",{status:404});
+  const object=await env.MEDIA_BUCKET.get(item.storage_key);
+  if(!object)return new Response("Not found",{status:404});
+  return new Response(object.body,{headers:{"content-type":item.content_type,"content-length":String(item.file_size),"cache-control":"private, max-age=300","x-content-type-options":"nosniff"}});
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if(url.pathname.startsWith("/media-public/"))return await servePublicMedia(request,env,url);
 
     if (url.pathname.startsWith("/api/auth/")) return await handleAuth(request, env, url);
     if (url.pathname.startsWith("/api/") && url.pathname !== "/api/health") {
