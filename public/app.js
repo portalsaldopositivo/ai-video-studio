@@ -241,6 +241,25 @@
 
 
 
+  $("#start-episode-batch").addEventListener("click",async()=>{
+    const types=[];
+    if($("#batch-image").checked)types.push("image");
+    if($("#batch-voice").checked)types.push("voice");
+    if($("#batch-music").checked)types.push("music");
+    if($("#batch-video").checked)types.push("video");
+    if(!types.length)return notify("Seleciona pelo menos um tipo de produção.","error");
+    if(!state.currentEpisode||!state.currentProject)return notify("Abre primeiro um episódio.","error");
+    const button=$("#start-episode-batch"),result=$("#batch-result");
+    button.disabled=true;result.textContent="A preparar tarefas para todas as cenas…";
+    try{
+      const data=await api("/api/production/batch",{method:"POST",body:JSON.stringify({project_id:state.currentProject.id,episode_id:state.currentEpisode.id,provider:$("#batch-provider").value,types})});
+      result.textContent=data.count+" tarefas criadas para "+data.scenes+" cenas. Abre o Centro de Produção da série para acompanhar os resultados.";
+      await loadProduction().catch(()=>{});
+      notify(data.message||"Produção do episódio preparada.","success");
+    }catch(error){result.textContent=error.message;notify(error.message,"error");}
+    finally{button.disabled=false;}
+  });
+
   $("#timeline-add-clip").addEventListener("click",addTimelineClip);
   $("#timeline-save").addEventListener("click",saveTimeline);
   $("#timeline-new").addEventListener("click",()=>{timelineState={id:null,title:"",clips:[]};$("#timeline-title").value="";renderTimeline();});
