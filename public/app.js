@@ -93,15 +93,16 @@
     renderMedia();
   }
   async function uploadMedia(){
-    const files=[...$("#media-files").files];if(!files.length)return notify("Escolhe pelo menos um ficheiro.","error");
+    const files=[...$("#media-files").files];if(!files.length)return notify("Escolhe pelo menos um ficheiro antes de carregar em Enviar.","error");
     const type=$("#media-owner-type").value,ownerId=$("#media-owner-id").value;
     if(!ownerId)return notify("Escolhe o destino do ficheiro.","error");
     const button=$("#upload-media");button.disabled=true;
     try{
       for(let i=0;i<files.length;i++){
         const file=files[i];if(file.size>25*1024*1024)throw new Error(file.name+" ultrapassa o limite de 25 MB.");
+        notify("A enviar "+(i+1)+"/"+files.length+": "+file.name+"…","info");
         const form=new FormData();form.append("file",file);form.append("project_id",state.currentProject.id);form.append("owner_type",type);form.append("owner_id",ownerId);
-        const response=await fetch("/api/media/upload",{method:"POST",body:form});const data=await response.json().catch(()=>({}));
+        const response=await fetch("/api/media/upload",{method:"POST",body:form,credentials:"same-origin"});const data=await response.json().catch(()=>({}));
         if(!response.ok)throw new Error(data.message||"Falha ao enviar "+file.name+".");
       }
       $("#media-files").value="";await loadMedia();notify(files.length+" ficheiro(s) enviado(s) para a Biblioteca de Mídia.","success");
