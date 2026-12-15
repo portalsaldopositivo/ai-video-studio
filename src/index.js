@@ -396,11 +396,12 @@ const validateMediaOwner = async (env, projectId, ownerType, ownerId) => {
     scene: ["SELECT sc.id FROM scenes sc JOIN episodes e ON e.id=sc.episode_id JOIN series s ON s.id=e.series_id WHERE sc.id=? AND s.project_id=? AND sc.deleted_at IS NULL AND e.deleted_at IS NULL", ownerId, projectId]
   };
   const spec=queries[ownerType];
+  if(ownerType==="project" && ownerId!==projectId) throw Object.assign(new Error("O destino do projeto é inválido."),{status:400});
   if(!spec) throw Object.assign(new Error("Tipo de destino inválido."),{status:400});
   const stmt=ownerType==="project"?env.DB.prepare(spec[0]).bind(spec[1]):env.DB.prepare(spec[0]).bind(spec[1],spec[2]);
   if(!(await stmt.first())) throw Object.assign(new Error("O destino escolhido não pertence a este projeto ou já não está disponível."),{status:404});
 };
-const safeMediaName = (name) => String(name||"ficheiro").replace(/[\\/\\0-\\x1f\\x7f]/g,"_").replace(/[^\\p{L}\\p{N}._() -]/gu,"_").slice(0,150) || "ficheiro";
+const safeMediaName = (name) => String(name||"ficheiro").replaceAll("/", "_").replaceAll("\\", "_").replace(/[\u0000-\u001f\u007f]/g, "_").replace(/[^\p{L}\p{N}._() -]/gu, "_").slice(0,150) || "ficheiro";
 const readMediaForm = async (request) => {
   const length=Number(request.headers.get("content-length")||0);
   if(length>MEDIA_MAX_BYTES+1024*1024) throw Object.assign(new Error("O ficheiro ultrapassa o limite de 25 MB."),{status:413});
@@ -450,7 +451,7 @@ const handleMedia = async (request,env,url) => {
     const {results}=await env.DB.prepare("SELECT id,project_id,owner_type,owner_id,asset_type,file_name,content_type,file_size,deleted_at FROM media_files WHERE project_id=? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC").bind(projectId).all();
     return json({media:results||[]});
   }
-  const fileMatch=url.pathname.match(/^\\/api\\/media\\/([^/]+)\\/file$/);
+    const fileMatch=url.pathname.match(/^\/api\/media\/([^/]+)\/file$/);
   if(fileMatch && request.method==="GET"){
     const item=await env.DB.prepare("SELECT * FROM media_files WHERE id=? AND deleted_at IS NULL").bind(fileMatch[1]).first();
     if(!item) return json({error:"not_found",message:"Ficheiro não encontrado."},404);
@@ -462,13 +463,13 @@ const handleMedia = async (request,env,url) => {
       "cache-control":"private, no-store","x-content-type-options":"nosniff"
     }});
   }
-  const restoreMatch=url.pathname.match(/^\\/api\\/media\\/([^/]+)\\/restore$/);
+    const restoreMatch=url.pathname.match(/^\/api\/media\/([^/]+)\/restore$/);
   if(restoreMatch && request.method==="POST"){
     const result=await env.DB.prepare("UPDATE media_files SET deleted_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND deleted_at IS NOT NULL").bind(restoreMatch[1]).run();
     if(!result.meta?.changes)return json({error:"not_found",message:"Ficheiro não encontrado na Lixeira."},404);
     return json({restored:true,id:restoreMatch[1]});
   }
-  const replaceMatch=url.pathname.match(/^\\/api\\/media\\/([^/]+)\\/replace$/);
+    const replaceMatch=url.pathname.match(/^\/api\/media\/([^/]+)\/replace$/);
   if(replaceMatch && request.method==="POST"){
     const old=await env.DB.prepare("SELECT * FROM media_files WHERE id=? AND deleted_at IS NULL").bind(replaceMatch[1]).first();
     if(!old)return json({error:"not_found",message:"Ficheiro não encontrado."},404);
@@ -483,7 +484,7 @@ const handleMedia = async (request,env,url) => {
     await env.MEDIA_BUCKET.delete(old.storage_key);
     return json({replaced:true,id:old.id});
   }
-  const idMatch=url.pathname.match(/^\\/api\\/media\\/([^/]+)$/);
+    const idMatch=url.pathname.match(/^\/api\/media\/([^/]+)$/);
   if(idMatch && request.method==="DELETE"){
     const result=await env.DB.prepare("UPDATE media_files SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND deleted_at IS NULL").bind(idMatch[1]).run();
     if(!result.meta?.changes)return json({error:"not_found",message:"Ficheiro não encontrado."},404);
