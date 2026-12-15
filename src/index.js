@@ -200,16 +200,62 @@ const encodeEntityValue = (value, field, config) => {
   return cleanText(value, field, field === "snapshot" ? 60000 : 20000, config.required.includes(field));
 };
 
+
+const SOFT_DELETE_TABLES = ["characters","locations","episodes","scenes"];
+const ensureSoftDelete = async (env) => {
+  for (const table of SOFT_DELETE_TABLES) {
+    const cols = await env.DB.prepare("PRAGMA table_info(" + table + ")").all();
+    if (!(cols.results || []).some(col => col.name === "deleted_at")) {
+      await env.DB.prepare("ALTER TABLE " + table + " ADD COLUMN deleted_at TEXT").run();
+    }
+  }
+};
+const handleTrash = async (request, env, url) => {
+  requireDatabase(env); await ensureSoftDelete(env);
+  if (request.method === "GET" && url.pathname === "/api/trash") {
+    const rows = [];
+    for (const table of SOFT_DELETE_TABLES) {
+      const label = table === "characters" || table === "locations" ? "name" : "title";
+      const result = await env.DB.prepare("SELECT id, '" + table + "' AS entity_type, " + label + " AS title, deleted_at FROM " + table + " WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC").all();
+      rows.push(...(result.results || []));
+    }
+    rows.sort((a,b) => String(b.deleted_at).localeCompare(String(a.deleted_at)));
+    return json({items:rows});
+  }
+  const match=url.pathname.match(/^\/api\/trash\/(characters|locations|episodes|scenes)\/([^/]+)\/restore$/);
+  if (request.method === "POST" && match) {
+    const result=await env.DB.prepare("UPDATE "+match[1]+" SET deleted_at=NULL WHERE id=? AND deleted_at IS NOT NULL").bind(match[2]).run();
+    if(!result.meta?.changes)return json({error:"not_found",message:"Elemento não encontrado na Lixeira."},404);
+    return json({restored:true,id:match[2],entity_type:match[1]});
+  }
+  return json({error:"method_not_allowed"},405);
+};
+const handleReset = async (request, env, url) => {
+  requireDatabase(env); await ensureSoftDelete(env);
+  const match=url.pathname.match(/^\/api\/reset\/(episodes|scenes)\/([^/]+)$/);
+  if(request.method!=="POST"||!match)return json({error:"method_not_allowed"},405);
+  const [_,table,id]=match;
+  const fields=table==="episodes"?"title='', synopsis='', status='draft'":"title='', description='', dialogue='[]', visual_prompt='', audio_config='{}', status='pending'";
+  const result=await env.DB.prepare("UPDATE "+table+" SET "+fields+", deleted_at=NULL WHERE id=? AND deleted_at IS NULL").bind(id).run();
+  if(!result.meta?.changes)return json({error:"not_found",message:"Registo não encontrado."},404);
+  if(table==="scenes"){
+    await env.DB.prepare("DELETE FROM scene_characters WHERE scene_id=?").bind(id).run();
+    await env.DB.prepare("DELETE FROM scene_locations WHERE scene_id=?").bind(id).run();
+  }
+  return json({reset:true,id,entity_type:table});
+};
+
 const handleEntity = async (request, env, url, entityName) => {
   requireDatabase(env);
   const config = ENTITY_CONFIG[entityName];
+  if (SOFT_DELETE_TABLES.includes(entityName)) await ensureSoftDelete(env);
   const parts = url.pathname.split("/").filter(Boolean);
   const id = parts[2];
 
   if (!id && request.method === "GET") {
     const parentId = url.searchParams.get(config.parent);
     if (!parentId) throw Object.assign(new Error("Indica o parâmetro " + config.parent + " para consultar estes registos."), { status: 400 });
-    const result = await env.DB.prepare("SELECT * FROM " + config.table + " WHERE " + config.parent + " = ? ORDER BY created_at ASC").bind(parentId).all();
+    const result = await env.DB.prepare("SELECT * FROM " + config.table + " WHERE " + config.parent + " = ? " + (SOFT_DELETE_TABLES.includes(entityName) ? "AND deleted_at IS NULL " : "") + "ORDER BY created_at ASC").bind(parentId).all();
     return json({ [entityName]: result.results || [] });
   }
 
@@ -225,7 +271,7 @@ const handleEntity = async (request, env, url, entityName) => {
     const values = [recordId].concat(Object.values(data));
     const placeholders = fields.map(() => "?").join(", ");
     await env.DB.prepare("INSERT INTO " + config.table + " (" + fields.join(", ") + ") VALUES (" + placeholders + ")").bind(...values).run();
-    const record = await env.DB.prepare("SELECT * FROM " + config.table + " WHERE id = ?").bind(recordId).first();
+    const record = await env.DB.prepare("SELECT * FROM " + config.table + " WHERE id = ?" + (SOFT_DELETE_TABLES.includes(entityName) ? " AND deleted_at IS NULL" : "")).bind(recordId).first();
     return json({ [entityName]: record }, 201);
   }
 
@@ -251,12 +297,17 @@ const handleEntity = async (request, env, url, entityName) => {
     if (!updates.length) throw Object.assign(new Error("Não foram enviados campos editáveis para atualizar."), { status: 400 });
     if (config.timestamps) updates.push("updated_at = CURRENT_TIMESTAMP");
     values.push(id);
-    const result = await env.DB.prepare("UPDATE " + config.table + " SET " + updates.join(", ") + " WHERE id = ?").bind(...values).run();
+    const result = await env.DB.prepare("UPDATE " + config.table + " SET " + updates.join(", ") + " WHERE id = ?" + (SOFT_DELETE_TABLES.includes(entityName) ? " AND deleted_at IS NULL" : "")).bind(...values).run();
     if (!result.meta?.changes) return json({ error: "not_found", message: "Registo não encontrado." }, 404);
     const record = await env.DB.prepare("SELECT * FROM " + config.table + " WHERE id = ?").bind(id).first();
     return json({ [entityName]: record });
   }
 
+  if (request.method === "DELETE" && SOFT_DELETE_TABLES.includes(entityName)) {
+    const result = await env.DB.prepare("UPDATE " + config.table + " SET deleted_at = CURRENT_TIMESTAMP WHERE id = ? AND deleted_at IS NULL").bind(id).run();
+    if (!result.meta?.changes) return json({error:"not_found",message:"Registo não encontrado."},404);
+    return json({deleted:true, recoverable:true, id});
+  }
   return json({ error: "method_not_allowed", message: "Aceita GET, POST e PATCH. A eliminação está desativada nesta fase para proteger os dados." }, 405);
 };
 
@@ -370,6 +421,8 @@ export default {
 
     if (url.pathname.startsWith("/api/")) {
       try {
+        if (url.pathname === "/api/trash" || url.pathname.startsWith("/api/trash/")) return await handleTrash(request, env, url);
+        if (url.pathname.startsWith("/api/reset/")) return await handleReset(request, env, url);
         if (url.pathname === "/api/projects" || url.pathname.startsWith("/api/projects/")) {
           return await handleProjects(request, env, url);
         }
