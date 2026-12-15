@@ -129,10 +129,18 @@ export async function handleProduction(request,env,url){
     if(request.method==="POST"&&action==="refresh"){const updated=await refreshProvider(env,job);return json({job:updated});}
     if(request.method==="POST"&&action==="resume"){
       if(job.status==="completed")throw fail("Este trabalho já foi concluído.");
-      if(job.status==="processing"||job.status==="queued")return json({job,message:"O trabalho já está em execução."});
-      if(job.status==="waiting_provider")throw fail("Configura primeiro o fornecedor de IA e o modelo correspondente.",409);
+      if(job.status==="cancelled")throw fail("Este trabalho foi cancelado. Cria um novo pedido se quiseres voltar a produzir.");
+      if(job.status==="processing"||job.status==="queued"||job.status==="starting")return json({job,message:"O trabalho já está em execução."});
+      if(job.status==="waiting_provider"&&job.job_type==="video"&&job.provider){
+        const input=parse(job.input_json,{prompt:job.prompt});
+        const started=await startProvider(env,job.provider,input);
+        const nextStatus=started.provider_status==="succeeded"?"completed":started.provider_status==="failed"?"failed":"processing";
+        await env.DB.prepare("UPDATE production_jobs SET model=?,status=?,provider_job_id=?,status_url=?,result_url=?,output_json=?,progress=?,updated_at=?,completed_at=? WHERE id=?")
+          .bind(started.model||null,nextStatus,started.provider_job_id||null,started.status_url||null,started.result_url||null,JSON.stringify(started.raw||{}),nextStatus==="completed"?100:0,stamp(),nextStatus==="completed"?stamp():null,job.id).run();
+        return json({job:await env.DB.prepare("SELECT * FROM production_jobs WHERE id=?").bind(job.id).first(),message:"Pedido enviado ao fornecedor."});
+      }
       if(job.provider_job_id){const updated=await refreshProvider(env,job);return json({job:updated,message:"Estado do trabalho recuperado."});}
-      throw fail("Este trabalho ainda não tem um pedido externo para retomar. Cria um novo pedido depois de configurar o fornecedor.",409);
+      throw fail("Este trabalho ainda não tem um pedido externo para retomar. Configura um fornecedor compatível ou cria um novo pedido.",409);
     }
     if(request.method==="POST"&&action==="cancel"){
       await env.DB.prepare("UPDATE production_jobs SET status='cancelled',updated_at=? WHERE id=? AND status NOT IN ('completed','failed')").bind(stamp(),job.id).run();
