@@ -110,7 +110,8 @@
   projectForm.addEventListener("submit", createProject);
   seriesForm.addEventListener("submit", createSeries);
   $("#back-to-projects").addEventListener("click", () => { workspace.hidden = true; $("#workspace-placeholder").hidden = false; });
-  $("#refresh-projects").addEventListener("click", async () => { try { await loadProjects(); notify("Lista de projetos atualizada.", "success"); } catch(e) { notify(e.message,"error"); } });
+  const refreshButton = $("#refresh-projects");
+  if (refreshButton) refreshButton.addEventListener("click", async () => { try { await loadProjects(); notify("Lista de projetos atualizada.", "success"); } catch(e) { notify(e.message,"error"); } });
   $("#dismiss-notice").addEventListener("click", hideNotice);
   $("#mode-ai").addEventListener("click", () => { $("#new-project-mode").value = "ai"; $("#project-dialog").showModal(); });
   $("#mode-hybrid").addEventListener("click", () => { $("#new-project-mode").value = "hybrid"; $("#project-dialog").showModal(); });
