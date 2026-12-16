@@ -27,7 +27,7 @@ O ficheiro `wrangler.toml` mantém o D1 `ai-video-studio-db` e o bucket `ai-vide
 
 ## Secrets e Variables necessários
 
-A Cloudflare AI usa o binding `AI` já definido em `wrangler.toml`; não é necessário criar uma chave API no código. Para os modelos xAI do catálogo, ativa o AI Gateway Unified Billing ou configura o fornecedor no Gateway. Os modelos de vídeo/imagem são faturados conforme o uso e não fazem parte automaticamente do limite gratuito de geração de texto. Se quiseres substituir os modelos predefinidos, define as Variables opcionais abaixo.\n\nAdicionar no ambiente **Production** do Worker Cloudflare, nunca no código:
+A Cloudflare AI usa o binding `AI` já definido em `wrangler.toml`; não é necessário criar uma chave API no código. O Worker chama `env.AI.run(model, payload, { gateway: { id } })`; por predefinição, o ID é `default`. Para os modelos xAI do catálogo, ativa o AI Gateway Unified Billing ou configura uma chave do fornecedor no Gateway. A ligação do binding, por si só, não confirma que a faturação esteja pronta. Os modelos de vídeo/imagem são faturados conforme o uso e não fazem parte automaticamente do limite gratuito de geração de texto. Se quiseres substituir os modelos predefinidos, define as Variables opcionais abaixo.\n\nAdicionar no ambiente **Production** do Worker Cloudflare, nunca no código:
 
 | Nome | Tipo | Para quê |
 |---|---|---|
@@ -44,6 +44,7 @@ A Cloudflare AI usa o binding `AI` já definido em `wrangler.toml`; não é nece
 | `FAL_MUSIC_MODEL` | Variable | Identificador do modelo de música fal.ai |
 | `CLOUDFLARE_VIDEO_MODEL` | Variable opcional | Modelo de vídeo; predefinição `xai/grok-imagine-video` |
 | `CLOUDFLARE_IMAGE_MODEL` | Variable opcional | Modelo de imagem; predefinição `xai/grok-imagine-image` |
+| `CLOUDFLARE_AI_GATEWAY_ID` | Variable opcional | ID do AI Gateway; predefinição `default` |
 | `SHOTSTACK_API_KEY` | Secret | Renderização e exportação MP4 |
 | `SHOTSTACK_ENV` | Variable | `stage` para testes ou `v1` para produção |
 | `MEDIA_SIGNING_SECRET` | Secret opcional | Chave dedicada para assinar URLs temporários; se omitida, usa a palavra-passe do estúdio |
