@@ -57,7 +57,7 @@ function providers(env){
       fal:{configured:!!(env.FAL_KEY&&providerModel(env,"fal",type)),model:providerModel(env,"fal",type),capability:type}
     };
   }
-  result.cloudflare={configured:!!(env.AI&&providerModel(env,"cloudflare","video")),model:providerModel(env,"cloudflare","video"),capability:"video"};
+  result.cloudflare={configured:!!(env.AI&&providerModel(env,"cloudflare","video")),model:providerModel(env,"cloudflare","video"),capability:"video",gateway:env.CLOUDFLARE_AI_GATEWAY_ID||"default",billing_note:"O binding está disponível; a autenticação e a faturação do AI Gateway têm de estar ativas."};
   result.replicate={configured:!!(env.REPLICATE_API_TOKEN&&providerModel(env,"replicate","video")),model:providerModel(env,"replicate","video"),capability:"video"};
   result.fal={configured:!!(env.FAL_KEY&&providerModel(env,"fal","video")),model:providerModel(env,"fal","video"),capability:"video"};
   return result;
@@ -84,10 +84,16 @@ async function startProvider(env,provider,input,type="video"){
       prompt,
       aspect_ratio:["1:1","16:9","9:16","4:3","3:4","3:2","2:3"].includes(input.aspect_ratio)?input.aspect_ratio:"16:9"
     };
-    const data=await env.AI.run(model,payload);
+    const gatewayId=String(env.CLOUDFLARE_AI_GATEWAY_ID||"default").trim()||"default";
+    let data;
+    try{
+      data=await env.AI.run(model,payload,{gateway:{id:gatewayId}});
+    }catch(error){
+      throw fail("Falha na Cloudflare AI ("+model+"): "+String(error?.message||error)+". Confirma se o AI Gateway existe, está autenticado e tem Unified Billing/créditos ou uma chave BYOK válida.",502);
+    }
     const resultUrl=findOutputUrl(data?.result||data);
     const state=String(data?.state||data?.status||"").toLowerCase();
-    if(!resultUrl)throw fail(data?.error||data?.message||"A Cloudflare não devolveu um ficheiro de resultado. Verifica o AI Gateway e os créditos Unified Billing.",502);
+    if(!resultUrl)throw fail(data?.error||data?.message||"A Cloudflare respondeu sem um URL de ficheiro. Estado: "+(state||"não informado")+". Confirma o modelo e a faturação do AI Gateway.",502);
     return {model,provider_job_id:null,status_url:null,result_url:resultUrl,provider_status:"succeeded",raw:data};
   }
   if(provider==="replicate"){
